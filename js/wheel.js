@@ -27,6 +27,7 @@ export class WheelRenderer {
     this.lastFrameTime = performance.now();
     this.bulbPhase = 0;
     this.highlightIndex = null;
+    this.theme = 'dark';
 
     this._onCompleteCallback = null;
     this._loop = this._loop.bind(this);
@@ -39,6 +40,10 @@ export class WheelRenderer {
     }
 
     this.rafId = requestAnimationFrame(this._loop);
+  }
+
+  setTheme(theme) {
+    this.theme = theme === 'light' ? 'light' : 'dark';
   }
 
   _resize() {
@@ -169,10 +174,11 @@ export class WheelRenderer {
 
     ctx.clearRect(0, 0, size, size);
 
-    // Resplandor ambiental cian/azul detrás de la ruleta
+    // Resplandor ambiental cian/azul detrás de la ruleta (adaptado a tema oscuro/claro)
+    const isLight = this.theme === 'light';
     const aura = ctx.createRadialGradient(cx, cy, wheelR * 0.72, cx, cy, outerR * 1.07);
-    aura.addColorStop(0, 'rgba(29, 233, 255, 0.24)');
-    aura.addColorStop(0.65, 'rgba(25, 130, 255, 0.14)');
+    aura.addColorStop(0, isLight ? 'rgba(25, 130, 255, 0.2)' : 'rgba(29, 233, 255, 0.24)');
+    aura.addColorStop(0.65, isLight ? 'rgba(25, 130, 255, 0.08)' : 'rgba(25, 130, 255, 0.14)');
     aura.addColorStop(1, 'rgba(7, 21, 38, 0)');
     ctx.fillStyle = aura;
     ctx.beginPath();
@@ -180,19 +186,13 @@ export class WheelRenderer {
     ctx.fill();
 
     // Anillo exterior metálico estilo marquesina del logotipo
-    const bezelGrad = ctx.createLinearGradient(cx - outerR, cy - outerR, cx + outerR, cy + outerR);
-    bezelGrad.addColorStop(0, '#1982FF');
-    bezelGrad.addColorStop(0.45, '#0A223D');
-    bezelGrad.addColorStop(0.75, '#1DE9FF');
-    bezelGrad.addColorStop(1, '#0A223D');
-
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
     ctx.fillStyle = '#071526';
     ctx.fill();
     ctx.lineWidth = Math.max(3, size * 0.011);
-    ctx.strokeStyle = '#1DE9FF';
+    ctx.strokeStyle = isLight ? '#1982FF' : '#1DE9FF';
     ctx.stroke();
 
     // Banda azul profundo de los focos
