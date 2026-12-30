@@ -47,7 +47,18 @@ La sincronización en tiempo real utiliza `BroadcastChannel` con respaldo autom�
    - Presentador: `https://<tu-usuario>.github.io/La-Rueda-de-la-Suerte-by-GRN-RUVANTA/`
    - Tablero TV: `https://<tu-usuario>.github.io/La-Rueda-de-la-Suerte-by-GRN-RUVANTA/?modo=tv`
 
-## Uso en la noche de juegos
+## Uso local en Windows (doble clic)
+
+Si quieres jugar en `localhost` en tu propia computadora (incluso sin internet):
+
+1. Descarga o clona este repositorio en tu PC.
+2. Haz doble clic en **`iniciar-windows.bat`**.
+3. Se levantará un servidor local en `http://127.0.0.1:8000` (usando Python si está instalado o PowerShell integrado en Windows como respaldo) y se abrirán automáticamente las dos pestañas sincronizadas:
+   - **Control Presentador**: `http://127.0.0.1:8000/?modo=host`
+   - **Tablero TV**: `http://127.0.0.1:8000/?modo=tv`
+4. Arrastra la pestaña del **Tablero TV** a tu pantalla o televisor y pulsa **Activar Audio / Pantalla Completa**. *(No cierres la ventana negra del servidor mientras juegas.)*
+
+## Uso en la noche de juegos (GitHub Pages)
 
 1. Abre la URL principal (Modo Control Presentador) en tu computadora.
 2. Haz clic en **📺 Abrir Tablero TV** y arrastra esa pestaña a la pantalla o TV conectada.
