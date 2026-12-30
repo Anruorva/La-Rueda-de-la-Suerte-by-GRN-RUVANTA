@@ -1,6 +1,6 @@
 /**
  * Estado del juego, reglas en español, diseño del panel de letras,
- * configuración de la ruleta y cálculo determinista del índice ganador.
+ * configuración de la ruleta en PUNTOS, 5 familias por defecto y cálculo determinista del giro.
  */
 
 export const VOWELS = ['A', 'E', 'I', 'O', 'U'];
@@ -10,47 +10,33 @@ export const CONSONANTS = [
 ];
 export const VOWEL_COST = 250;
 export const WILDCARD_BONUS_VALUE = 500;
+export const TURN_SECONDS = 10;
 
 export const WHEEL_SEGMENTS = [
-  { id: 's0', label: '$500', shortLabel: '500', type: 'points', value: 500, color: '#12C2B8', textColor: '#071526' },
-  { id: 's1', label: '$200', shortLabel: '200', type: 'points', value: 200, color: '#FF7A1A', textColor: '#FFFFFF' },
+  { id: 's0', label: '500 pts', shortLabel: '500', type: 'points', value: 500, color: '#12C2B8', textColor: '#071526' },
+  { id: 's1', label: '200 pts', shortLabel: '200', type: 'points', value: 200, color: '#FF7A1A', textColor: '#FFFFFF' },
   { id: 's2', label: 'QUIEBRA', shortLabel: 'QUIEBRA', type: 'bankrupt', value: 0, color: '#150E22', accent: '#E83E8C', textColor: '#FF5C8D' },
-  { id: 's3', label: '$350', shortLabel: '350', type: 'points', value: 350, color: '#7ED938', textColor: '#071526' },
-  { id: 's4', label: '$1000', shortLabel: '1000', type: 'points', value: 1000, color: '#F5B935', textColor: '#071526' },
-  { id: 's5', label: '$150', shortLabel: '150', type: 'points', value: 150, color: '#8B3DFF', textColor: '#FFFFFF' },
+  { id: 's3', label: '350 pts', shortLabel: '350', type: 'points', value: 350, color: '#7ED938', textColor: '#071526' },
+  { id: 's4', label: '1,000 pts', shortLabel: '1000', type: 'points', value: 1000, color: '#F5B935', textColor: '#071526' },
+  { id: 's5', label: '150 pts', shortLabel: '150', type: 'points', value: 150, color: '#8B3DFF', textColor: '#FFFFFF' },
   { id: 's6', label: 'PIERDE TURNO', shortLabel: 'PIERDE', type: 'lose_turn', value: 0, color: '#0A223D', accent: '#1DE9FF', textColor: '#E8F7FF' },
-  { id: 's7', label: '$400', shortLabel: '400', type: 'points', value: 400, color: '#E83E8C', textColor: '#FFFFFF' },
-  { id: 's8', label: '$250', shortLabel: '250', type: 'points', value: 250, color: '#1982FF', textColor: '#FFFFFF' },
+  { id: 's7', label: '400 pts', shortLabel: '400', type: 'points', value: 400, color: '#E83E8C', textColor: '#FFFFFF' },
+  { id: 's8', label: '250 pts', shortLabel: '250', type: 'points', value: 250, color: '#1982FF', textColor: '#FFFFFF' },
   { id: 's9', label: 'COMODÍN', shortLabel: 'COMODÍN', type: 'wildcard', value: WILDCARD_BONUS_VALUE, color: '#F5B935', accent: '#1DE9FF', textColor: '#071526' },
-  { id: 's10', label: '$300', shortLabel: '300', type: 'points', value: 300, color: '#12C2B8', textColor: '#071526' },
-  { id: 's11', label: '$600', shortLabel: '600', type: 'points', value: 600, color: '#FF7A1A', textColor: '#FFFFFF' },
+  { id: 's10', label: '300 pts', shortLabel: '300', type: 'points', value: 300, color: '#12C2B8', textColor: '#071526' },
+  { id: 's11', label: '600 pts', shortLabel: '600', type: 'points', value: 600, color: '#FF7A1A', textColor: '#FFFFFF' },
   { id: 's12', label: 'QUIEBRA', shortLabel: 'QUIEBRA', type: 'bankrupt', value: 0, color: '#150E22', accent: '#E83E8C', textColor: '#FF5C8D' },
-  { id: 's13', label: '$450', shortLabel: '450', type: 'points', value: 450, color: '#7ED938', textColor: '#071526' },
-  { id: 's14', label: '$750', shortLabel: '750', type: 'points', value: 750, color: '#8B3DFF', textColor: '#FFFFFF' },
-  { id: 's15', label: '$200', shortLabel: '200', type: 'points', value: 200, color: '#E83E8C', textColor: '#FFFFFF' },
+  { id: 's13', label: '450 pts', shortLabel: '450', type: 'points', value: 450, color: '#7ED938', textColor: '#071526' },
+  { id: 's14', label: '750 pts', shortLabel: '750', type: 'points', value: 750, color: '#8B3DFF', textColor: '#FFFFFF' },
+  { id: 's15', label: '200 pts', shortLabel: '200', type: 'points', value: 200, color: '#E83E8C', textColor: '#FFFFFF' },
 ];
 
 const ACCENT_MAP = {
-  Á: 'A',
-  À: 'A',
-  Ä: 'A',
-  Â: 'A',
-  É: 'E',
-  È: 'E',
-  Ë: 'E',
-  Ê: 'E',
-  Í: 'I',
-  Ì: 'I',
-  Ï: 'I',
-  Î: 'I',
-  Ó: 'O',
-  Ò: 'O',
-  Ö: 'O',
-  Ô: 'O',
-  Ú: 'U',
-  Ù: 'U',
-  Ü: 'U',
-  Û: 'U',
+  Á: 'A', À: 'A', Ä: 'A', Â: 'A',
+  É: 'E', È: 'E', Ë: 'E', Ê: 'E',
+  Í: 'I', Ì: 'I', Ï: 'I', Î: 'I',
+  Ó: 'O', Ò: 'O', Ö: 'O', Ô: 'O',
+  Ú: 'U', Ù: 'U', Ü: 'U', Û: 'U',
 };
 
 const VALID_LETTERS_SET = new Set([...VOWELS, ...CONSONANTS]);
@@ -114,18 +100,16 @@ export function areAllLettersRevealed(phraseText, revealedLetters) {
 }
 
 /**
- * Genera el tablero clásico de 4 filas (estilo TV) centrando palabras
+ * Genera el tablero clásico de 4 filas (estilo TV 55") centrando palabras
  * sin partir ninguna palabra entre líneas.
  */
 export function buildBoardLayout(phraseText) {
   const clean = String(phraseText || '').trim().toUpperCase().replace(/\s+/g, ' ');
   const words = clean ? clean.split(' ') : [];
 
-  // Determinar ancho de columnas óptimo (14 por defecto, hasta 16 si hay palabra larga)
   const longestWord = words.reduce((max, w) => Math.max(max, w.length), 0);
-  const maxCols = Math.max(14, Math.min(18, longestWord));
+  const maxCols = Math.max(13, Math.min(18, longestWord));
 
-  // Empaquetado equilibrado en líneas sin romper palabras
   const packWords = (limit) => {
     const lines = [];
     let current = '';
@@ -144,7 +128,6 @@ export function buildBoardLayout(phraseText) {
   };
 
   let lines = packWords(maxCols);
-  // Si ocupa más de 4 filas, ampliamos columnas gradualmente para que quepa sin scroll
   let cols = maxCols;
   while (lines.length > 4 && cols < 20) {
     cols += 1;
@@ -152,7 +135,6 @@ export function buildBoardLayout(phraseText) {
   }
   const totalRows = Math.max(4, lines.length);
 
-  // Centrar verticalmente las filas con texto dentro del panel de 4 filas
   const topOffset = Math.floor((totalRows - lines.length) / 2);
   const grid = [];
 
@@ -181,19 +163,9 @@ export function buildBoardLayout(phraseText) {
     grid.push(rowCells);
   }
 
-  return {
-    rows: totalRows,
-    cols,
-    grid,
-  };
+  return { rows: totalRows, cols, grid };
 }
 
-/**
- * Matemática exacta de la ruleta:
- * El puntero dorado está en -PI/2 (las 12 en punto).
- * Cuando la ruleta está rotada `angle` radianes en sentido horario,
- * el ángulo local bajo la aguja es `mod(-PI/2 - angle, 2*PI)`.
- */
 export function positiveMod(value, mod) {
   return ((value % mod) + mod) % mod;
 }
@@ -213,20 +185,16 @@ export function computeSpinPlan(currentAngle = 0) {
   const slice = (Math.PI * 2) / count;
   const targetIndex = Math.floor(Math.random() * count);
 
-  // Punto seguro dentro del gajo (evita quedar justo sobre una clavija)
   const safeOffset = (0.2 + Math.random() * 0.6) * slice;
   const targetLocalAngle = targetIndex * slice + safeOffset;
 
-  // Ángulo final módulo 2*PI que coloca `targetLocalAngle` exactamente bajo -PI/2
   const desiredMod = positiveMod(-Math.PI / 2 - targetLocalAngle, Math.PI * 2);
   const currentMod = positiveMod(currentAngle, Math.PI * 2);
   const deltaMod = positiveMod(desiredMod - currentMod, Math.PI * 2);
 
-  // 5 a 7 vueltas completas para una física emocionante
   const extraTurns = 5 + Math.floor(Math.random() * 3);
   const targetAngle = currentAngle + extraTurns * Math.PI * 2 + deltaMod;
 
-  // Verificación de seguridad matemática
   const verifiedIndex = getSegmentIndexAtAngle(targetAngle, count);
   const finalIndex = verifiedIndex === targetIndex ? targetIndex : verifiedIndex;
 
@@ -242,24 +210,28 @@ export function computeSpinPlan(currentAngle = 0) {
 }
 
 export const DEFAULT_TEAM_NAMES = [
-  'Equipo Sol',
-  'Equipo Estrella',
-  'Equipo Luna',
-  'Equipo Cometa',
+  'Familia Ortega Vázquez',
+  'Familia Hernández Vázquez',
+  'Familia Vázquez Morales',
+  'Familia Vázquez Álvarez',
+  'Familia Santos Vázquez',
+  'Familia Invitada',
 ];
 
 export const TEAM_ACCENTS = [
   { color: '#F5B935', icon: '☀️' },
   { color: '#1DE9FF', icon: '⭐' },
   { color: '#E83E8C', icon: '🌙' },
-  { color: '#7ED938', icon: '☄️' },
+  { color: '#7ED938', icon: '💎' },
+  { color: '#FF7A1A', icon: '🏆' },
+  { color: '#8B3DFF', icon: '🔥' },
 ];
 
 export function createTeam(index, existing = null) {
   const preset = TEAM_ACCENTS[index % TEAM_ACCENTS.length];
   return {
     id: `team-${index + 1}`,
-    name: existing?.name || DEFAULT_TEAM_NAMES[index] || `Equipo ${index + 1}`,
+    name: existing?.name || DEFAULT_TEAM_NAMES[index] || `Familia ${index + 1}`,
     color: existing?.color || preset.color,
     icon: existing?.icon || preset.icon,
     roundScore: existing?.roundScore ?? 0,
@@ -268,7 +240,19 @@ export function createTeam(index, existing = null) {
   };
 }
 
-export function createInitialState(phrases, teamCount = 3) {
+/**
+ * Separa "Familia " del apellido para mostrar apellidos grandes y legibles en TV de 55".
+ */
+export function splitFamilyName(fullName) {
+  const trimmed = String(fullName || '').trim();
+  const match = trimmed.match(/^familia\s+(.+)$/i);
+  if (match) {
+    return { prefix: 'FAMILIA', main: match[1].trim() };
+  }
+  return { prefix: '', main: trimmed || 'FAMILIA' };
+}
+
+export function createInitialState(phrases, teamCount = 5) {
   const safePhrases = Array.isArray(phrases) && phrases.length > 0 ? phrases : [];
   const first = safePhrases[0] || {
     id: 'fallback',
@@ -276,11 +260,12 @@ export function createInitialState(phrases, teamCount = 3) {
     text: 'LA RUEDA DE LA SUERTE',
   };
 
-  const clampedTeams = Math.max(2, Math.min(4, teamCount));
+  const clampedTeams = Math.max(2, Math.min(6, teamCount));
   const teams = Array.from({ length: clampedTeams }, (_, i) => createTeam(i));
 
   return {
-    version: 2,
+    version: 3,
+    tvScreen: 'intro', // intro | rules | game
     phraseIndex: 0,
     phraseId: first.id,
     category: first.category,
@@ -296,7 +281,7 @@ export function createInitialState(phrases, teamCount = 3) {
     currentWheelValue: 0,
     activeSpin: null,
     muted: false,
-    volume: 0.76,
+    volume: 0.82,
     theme: 'dark', // dark | light
     statusMessage: '¡Gira la ruleta para comenzar!',
     winnerInfo: null,
@@ -308,7 +293,14 @@ export function cloneState(state) {
   return JSON.parse(JSON.stringify(state));
 }
 
-export function formatCurrency(amount) {
+export function formatPoints(amount) {
   const num = Number(amount) || 0;
-  return `$${num.toLocaleString('es-MX')}`;
+  return `${num.toLocaleString('es-MX')} pts`;
 }
+
+export function formatPointsNumber(amount) {
+  const num = Number(amount) || 0;
+  return num.toLocaleString('es-MX');
+}
+
+export const formatCurrency = formatPoints;

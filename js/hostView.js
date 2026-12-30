@@ -1,10 +1,10 @@
 /**
  * Vista Modo Control Remoto / Presentador (?modo=host, vista por defecto).
- * Rediseño UX/UI estilo Studio (Adobe MAX):
- *  - 4 pestañas ordenadas sin saturación: En Vivo, Efectos, Equipos y Frases.
- *  - Flujo guiado de 3 pasos (Girar -> Elegir letra -> Resolver o Seguir).
- *  - Tema Oscuro / Claro sincronizado con Tablero TV.
- *  - Mesa interactiva de Efectos y Sonidos + Cuenta regresiva de 10s + Atajos de teclado.
+ * Estudio UX/UI guiado:
+ *  - Control remoto de pantalla TV: Intro del Programa, Reglas Oficiales y Tablero en Vivo.
+ *  - 5 Familias precargadas (Ortega Vázquez, Hernández Vázquez, Vázquez Morales, Vázquez Álvarez, Santos Vázquez).
+ *  - Sistema 100% en PUNTOS (pts) sin dinero.
+ *  - 4 pestañas limpias: En Vivo, Efectos (sonidos realistas de TV), Familias y Frases.
  */
 
 import { AudioEngine } from './audio.js';
@@ -22,6 +22,7 @@ import {
 import {
   CONSONANTS,
   TEAM_ACCENTS,
+  TURN_SECONDS,
   VOWELS,
   VOWEL_COST,
   WILDCARD_BONUS_VALUE,
@@ -32,16 +33,18 @@ import {
   countLetterOccurrences,
   createInitialState,
   createTeam,
-  formatCurrency,
+  formatPoints,
+  formatPointsNumber,
   getPhraseLetterCounts,
   isSpanishLetter,
   normalizeSpanishLetter,
+  splitFamilyName,
 } from './state.js';
 import { SyncBus } from './sync.js';
 
 const MAX_UNDO_HISTORY = 30;
 const THEME_STORAGE_KEY = 'rueda2027_theme_pref';
-const TEAM_ICON_OPTIONS = ['☀️', '⭐', '🌙', '☄️', '🔥', '💎', '🎯', '🏆'];
+const TEAM_ICON_OPTIONS = ['☀️', '⭐', '🌙', '☄️', '🏆', '💎', '🔥', '🎯'];
 const PRESET_CATEGORIES = [
   'Refrán Mexicano',
   'Cultura General',
@@ -53,14 +56,14 @@ const PRESET_CATEGORIES = [
 ];
 
 const SOUNDBOARD_PADS = [
-  { id: 'DRUMROLL', emoji: '🥁', title: 'Redoble de Tambores', desc: 'Crea suspenso con destello en el tablero antes de resolver', color: '#F5B935', glow: 'rgba(245, 185, 53, 0.28)' },
-  { id: 'APPLAUSE', emoji: '👏', title: 'Aplausos del Público', desc: 'Ovación en vivo con tarjeta de aplausos en la TV', color: '#12C2B8', glow: 'rgba(18, 194, 184, 0.26)' },
-  { id: 'COUNTDOWN_START', emoji: '⏱️', title: 'Reloj 10 Segundos', desc: 'Lanza cuenta regresiva animada con tic-tac en la TV', color: '#1DE9FF', glow: 'rgba(29, 233, 255, 0.26)' },
-  { id: 'CONFETTI_BURST', emoji: '🎉', title: 'Lluvia de Confeti', desc: 'Dispara confeti festivo en cualquier momento del juego', color: '#E83E8C', glow: 'rgba(232, 62, 140, 0.28)' },
-  { id: 'FANFARE', emoji: '🎺', title: 'Fanfarria de Show', desc: 'Celebración musical grande con confeti para momentos épicos', color: '#FF7A1A', glow: 'rgba(255, 122, 26, 0.28)' },
-  { id: 'BELL_HIT', emoji: '🔔', title: 'Campana de Acierto', desc: 'Sonido clásico brillante para confirmar una respuesta oral', color: '#7ED938', glow: 'rgba(126, 217, 56, 0.25)' },
-  { id: 'LETTER_MISS', emoji: '✖️', title: 'Chicharra de Error', desc: 'Buzzer clásico cuando alguien se equivoca al adivinar', color: '#E83E8C', glow: 'rgba(232, 62, 140, 0.22)' },
-  { id: 'WILDCARD', emoji: '★', title: 'Brillo Comodín', desc: 'Arpegio dorado con animación estelar en pantalla completa', color: '#8B3DFF', glow: 'rgba(139, 61, 255, 0.26)' },
+  { id: 'SHOW_INTRO', emoji: '🎬', title: 'Entrada del Programa', desc: 'Fanfarria orquestal de apertura tipo show de televisión', color: '#1982FF', glow: 'rgba(25, 130, 255, 0.28)' },
+  { id: 'DRUMROLL', emoji: '🥁', title: 'Redoble de Tarola', desc: 'Redoble realista con platillo y destello de suspenso en TV', color: '#F5B935', glow: 'rgba(245, 185, 53, 0.28)' },
+  { id: 'APPLAUSE', emoji: '👏', title: 'Aplausos de Estudio', desc: 'Ovación estéreo de público con tarjeta de aplausos en TV', color: '#12C2B8', glow: 'rgba(18, 194, 184, 0.26)' },
+  { id: 'COUNTDOWN_START', emoji: '⏱️', title: `Reloj ${TURN_SECONDS} Segundos`, desc: 'Cuenta regresiva TV con reloj de tensión y bocina al final', color: '#1DE9FF', glow: 'rgba(29, 233, 255, 0.26)' },
+  { id: 'CONFETTI_BURST', emoji: '🎉', title: 'Lluvia de Confeti', desc: 'Dispara confeti festivo en cualquier momento del show', color: '#E83E8C', glow: 'rgba(232, 62, 140, 0.28)' },
+  { id: 'FANFARE', emoji: '🎺', title: 'Fanfarria Big-Band', desc: 'Celebración triunfal con metales, timbales y confeti', color: '#FF7A1A', glow: 'rgba(255, 122, 26, 0.28)' },
+  { id: 'BELL_HIT', emoji: '🔔', title: 'Campana de Acierto', desc: 'Campana cristalina de programa de TV para confirmar aciertos', color: '#7ED938', glow: 'rgba(126, 217, 56, 0.25)' },
+  { id: 'LETTER_MISS', emoji: '✖️', title: 'Chicharra de Error', desc: 'Buzzer clásico de programa de TV cuando fallan al responder', color: '#E83E8C', glow: 'rgba(232, 62, 140, 0.22)' },
 ];
 
 export function mountHostView(root) {
@@ -74,18 +77,18 @@ export function mountHostView(root) {
   const savedTheme = localStorage.getItem(THEME_STORAGE_KEY) || 'dark';
   const saved = sync.loadStateSnapshot();
   let state =
-    saved && Array.isArray(saved.teams) && saved.teams.length >= 2
+    saved && saved.version >= 3 && Array.isArray(saved.teams) && saved.teams.length >= 2
       ? {
           ...saved,
           teams: saved.teams.map((t, i) => createTeam(i, t)),
           phase: saved.phase === 'SPINNING' ? 'READY_TO_SPIN' : saved.phase,
           activeSpin: null,
+          tvScreen: saved.tvScreen || 'intro',
           theme: saved.theme || savedTheme,
-          volume: typeof saved.volume === 'number' ? saved.volume : 0.76,
+          volume: typeof saved.volume === 'number' ? saved.volume : 0.82,
         }
-      : { ...createInitialState(phrases, 3), theme: savedTheme };
+      : { ...createInitialState(phrases, 5), theme: savedTheme };
 
-  // Estado UI exclusivo de la consola (no ensucia el estado sincronizado)
   let activeTab = 'live'; // live | fx | teams | phrases
   let maskAnswer = false;
   let phraseFilterCategory = 'Todas';
@@ -105,7 +108,7 @@ export function mountHostView(root) {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, next);
     } catch {
-      // Ignorar si almacenamiento está lleno
+      // Ignorar
     }
   }
 
@@ -113,7 +116,6 @@ export function mountHostView(root) {
 
   root.innerHTML = `
     <div class="studio-shell">
-      <!-- Barra superior limpia con navegación de 4 secciones -->
       <header class="studio-topbar">
         <div class="studio-brand">
           <div class="brand-emblem studio-logo" id="host-logo-wrap">
@@ -143,8 +145,8 @@ export function mountHostView(root) {
           </button>
           <button type="button" class="nav-tab" data-tab="teams">
             ${icon('users', 'ui-icon ui-icon-sm')}
-            <span class="nav-label">Equipos</span>
-            <span class="nav-badge tabular" id="nav-teams-count">3</span>
+            <span class="nav-label">Familias</span>
+            <span class="nav-badge tabular" id="nav-teams-count">5</span>
           </button>
           <button type="button" class="nav-tab" data-tab="phrases">
             ${icon('book', 'ui-icon ui-icon-sm')}
@@ -164,18 +166,34 @@ export function mountHostView(root) {
           <button type="button" class="btn btn-icon" id="btn-toggle-mute" title="Silenciar o activar audio">
             ${icon('volumeOn', 'ui-icon')}
           </button>
-          <button type="button" class="btn btn-icon" id="btn-open-help" title="Guía rápida y atajos">
+          <button type="button" class="btn btn-icon" id="btn-open-help" title="Reglas y atajos de teclado">
             ${icon('help', 'ui-icon')}
           </button>
         </div>
       </header>
 
       <!-- ================================================================
-           PESTAÑA 1: EN VIVO (Flujo guiado limpio sin saturación)
+           PESTAÑA 1: EN VIVO (Control de Escena TV + Flujo Guiado)
            ================================================================ -->
       <main class="studio-view" data-view="live">
-        <!-- Guía de 3 pasos en tiempo real -->
-        <section class="guided-banner" aria-label="Guía del turno actual">
+        <!-- Control de qué pantalla ven todos en la TV de 55" -->
+        <section class="tv-screen-switcher" aria-label="Escena proyectada en TV">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span class="card-eyebrow">${icon('tv', 'ui-icon ui-icon-sm')} Pantalla en TV:</span>
+            <div class="tv-screen-pills" id="tv-screen-pills" role="group" aria-label="Cambiar pantalla en TV">
+              <button type="button" class="tv-screen-pill" data-tv-screen="intro">🎬 Intro Show</button>
+              <button type="button" class="tv-screen-pill" data-tv-screen="rules">📖 Reglas</button>
+              <button type="button" class="tv-screen-pill" data-tv-screen="game">🎮 Tablero en Vivo</button>
+            </div>
+          </div>
+          <div class="guided-coach-text">
+            <span class="guided-coach-dot"></span>
+            <span id="guided-coach-msg">Proyecta la Intro o las Reglas y pulsa Tablero en Vivo para comenzar</span>
+          </div>
+        </section>
+
+        <!-- Barra guía 1-2-3 -->
+        <section class="guided-banner" aria-label="Guía del turno actual" style="padding:9px 16px;">
           <div class="stepper-steps" id="guided-stepper">
             <div class="step-chip" data-step="1">
               <span class="step-num">1</span>
@@ -192,14 +210,12 @@ export function mountHostView(root) {
               <span>Resolver o Seguir</span>
             </div>
           </div>
-          <div class="guided-coach-text">
-            <span class="guided-coach-dot"></span>
-            <span id="guided-coach-msg">Paso 1: Pulsa GIRAR RULETA para Equipo Sol</span>
-          </div>
+          <button type="button" class="btn btn-sm btn-gold-soft" data-fx="SHOW_INTRO">
+            🎺 Jingle Intro TV
+          </button>
         </section>
 
         <div class="live-grid">
-          <!-- Columna Principal: Frase + Acciones + Teclado -->
           <div class="live-main-col">
             <section class="studio-card" aria-label="Frase en juego">
               <div class="card-header-row">
@@ -250,31 +266,29 @@ export function mountHostView(root) {
               </div>
             </section>
 
-            <!-- Teclado táctil inteligente -->
             <section class="studio-card" aria-label="Teclado de letras">
               <div class="kb-section">
                 <div class="kb-header">
                   <h2 class="kb-title">Consonantes</h2>
-                  <span class="kb-sub" id="host-consonant-hint">Valor por letra: $100</span>
+                  <span class="kb-sub" id="host-consonant-hint">Valor por letra: 100 pts</span>
                 </div>
                 <div class="kb-grid" id="host-consonants-grid"></div>
               </div>
 
               <div class="kb-section">
                 <div class="kb-header">
-                  <h2 class="kb-title">Comprar Vocal (-${formatCurrency(VOWEL_COST)})</h2>
-                  <span class="kb-sub" id="host-vowel-hint">Descuenta ${formatCurrency(VOWEL_COST)} de ronda</span>
+                  <h2 class="kb-title">Comprar Vocal (-${formatPoints(VOWEL_COST)})</h2>
+                  <span class="kb-sub" id="host-vowel-hint">Descuenta ${formatPoints(VOWEL_COST)} de ronda</span>
                 </div>
                 <div class="kb-grid is-vowels" id="host-vowels-grid"></div>
               </div>
             </section>
           </div>
 
-          <!-- Columna Lateral: Marcador compacto + Reacciones rápidas -->
           <aside class="live-side-col">
-            <section class="studio-card" aria-label="Marcador en vivo">
+            <section class="studio-card" aria-label="Marcador de familias en vivo">
               <div class="card-header-row" style="margin-bottom:10px;">
-                <span class="card-eyebrow">${icon('users', 'ui-icon ui-icon-sm')} Marcador en Vivo</span>
+                <span class="card-eyebrow">${icon('users', 'ui-icon ui-icon-sm')} Familias (Puntos)</span>
                 <button type="button" class="btn btn-sm" id="btn-goto-teams">Editar →</button>
               </div>
               <div class="mini-teams-list" id="live-teams-list"></div>
@@ -293,7 +307,7 @@ export function mountHostView(root) {
                   <span class="fx-pad-emoji">👏</span><span>Aplausos</span>
                 </button>
                 <button type="button" class="fx-pad-mini" data-fx="COUNTDOWN_TOGGLE" id="btn-quick-timer" style="--pad-color:#1DE9FF">
-                  <span class="fx-pad-emoji">⏱️</span><span id="quick-timer-label">Reloj 10s</span>
+                  <span class="fx-pad-emoji">⏱️</span><span id="quick-timer-label">Reloj ${TURN_SECONDS}s</span>
                 </button>
                 <button type="button" class="fx-pad-mini" data-fx="CONFETTI_BURST" style="--pad-color:#E83E8C">
                   <span class="fx-pad-emoji">🎉</span><span>Confeti</span>
@@ -305,20 +319,20 @@ export function mountHostView(root) {
       </main>
 
       <!-- ================================================================
-           PESTAÑA 2: EFECTOS Y SONIDO (Soundboard en vivo)
+           PESTAÑA 2: EFECTOS Y SONIDO REALISTA DE TV
            ================================================================ -->
       <section class="studio-view is-hidden" data-view="fx" aria-label="Mesa de efectos y sonido">
         <div class="studio-card volume-bar-card">
           <div>
-            <span class="card-eyebrow">${icon('music', 'ui-icon ui-icon-sm')} Consola de Audio TV</span>
+            <span class="card-eyebrow">${icon('music', 'ui-icon ui-icon-sm')} Consola de Audio Broadcast TV</span>
             <p style="margin:4px 0 0;font-size:0.82rem;color:var(--text-secondary);">
-              Cada botón dispara sonido y animación instantánea en el Tablero TV sincronizado.
+              Efectos realistas de programa de televisión (con compresor y reverberación de estudio) enviados directo a la TV.
             </p>
           </div>
           <div class="volume-slider-wrap">
             ${icon('volumeOn', 'ui-icon')}
-            <input type="range" class="studio-range" id="input-master-volume" min="0" max="100" value="76" aria-label="Volumen maestro" />
-            <span class="tabular" id="volume-pct-label" style="font-weight:800;font-size:0.84rem;min-width:40px;">76%</span>
+            <input type="range" class="studio-range" id="input-master-volume" min="0" max="100" value="82" aria-label="Volumen maestro" />
+            <span class="tabular" id="volume-pct-label" style="font-weight:800;font-size:0.84rem;min-width:40px;">82%</span>
             <button type="button" class="btn btn-sm" id="btn-fx-mute">Silenciar</button>
           </div>
         </div>
@@ -337,21 +351,23 @@ export function mountHostView(root) {
       </section>
 
       <!-- ================================================================
-           PESTAÑA 3: EQUIPOS Y PUNTAJES (Edición ordenada y espaciosa)
+           PESTAÑA 3: FAMILIAS Y PUNTOS (2 a 6 familias, 5 por defecto)
            ================================================================ -->
-      <section class="studio-view is-hidden" data-view="teams" aria-label="Configuración de equipos">
+      <section class="studio-view is-hidden" data-view="teams" aria-label="Configuración de familias">
         <div class="studio-card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
           <div>
-            <span class="card-eyebrow">${icon('users', 'ui-icon ui-icon-sm')} Gestión de Equipos</span>
+            <span class="card-eyebrow">${icon('users', 'ui-icon ui-icon-sm')} Familias Participantes</span>
             <p style="margin:4px 0 0;font-size:0.82rem;color:var(--text-secondary);">
-              Elige de 2 a 4 equipos, personaliza nombres e íconos, y ajusta puntajes manualmente cuando necesites.
+              Precargadas las 5 familias de la Edición 2027. Edita nombres, íconos o ajusta puntos manualmente.
             </p>
           </div>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <div class="studio-nav" id="team-count-tabs" role="group" aria-label="Cantidad de equipos">
-              <button type="button" class="nav-tab" data-teams="2" style="padding:6px 12px;">2 Equipos</button>
-              <button type="button" class="nav-tab" data-teams="3" style="padding:6px 12px;">3 Equipos</button>
-              <button type="button" class="nav-tab" data-teams="4" style="padding:6px 12px;">4 Equipos</button>
+            <div class="studio-nav" id="team-count-tabs" role="group" aria-label="Cantidad de familias">
+              <button type="button" class="nav-tab" data-teams="2" style="padding:6px 10px;">2</button>
+              <button type="button" class="nav-tab" data-teams="3" style="padding:6px 10px;">3</button>
+              <button type="button" class="nav-tab" data-teams="4" style="padding:6px 10px;">4</button>
+              <button type="button" class="nav-tab" data-teams="5" style="padding:6px 10px;">5</button>
+              <button type="button" class="nav-tab" data-teams="6" style="padding:6px 10px;">6</button>
             </div>
             <button type="button" class="btn btn-danger-soft" id="btn-reset-game">
               ${icon('rotateCcw', 'ui-icon ui-icon-sm')}
@@ -364,7 +380,7 @@ export function mountHostView(root) {
       </section>
 
       <!-- ================================================================
-           PESTAÑA 4: BANCO DE FRASES (Estudio completo con buscador y JSON)
+           PESTAÑA 4: BANCO DE FRASES
            ================================================================ -->
       <section class="studio-view is-hidden" data-view="phrases" aria-label="Banco de frases">
         <div class="studio-card">
@@ -422,12 +438,12 @@ export function mountHostView(root) {
       </section>
     </div>
 
-    <!-- Modal de Guía Rápida y Atajos -->
+    <!-- Modal de Reglas Oficiales y Guía Rápida -->
     <div class="studio-modal-backdrop is-hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
       <div class="studio-modal">
         <div class="card-header-row" style="margin:0;">
           <h2 id="help-modal-title" style="margin:0;font-family:var(--font-display);font-weight:900;font-size:1.1rem;">
-            Guía Rápida del Presentador
+            Reglas del Juego y Guía del Presentador
           </h2>
           <button type="button" class="btn btn-icon" id="btn-close-help" aria-label="Cerrar guía">
             ${icon('x', 'ui-icon')}
@@ -436,23 +452,28 @@ export function mountHostView(root) {
 
         <div class="guide-steps-grid">
           <div class="guide-step-card">
-            <strong>1. Abre el Tablero TV</strong>
-            <p>Pulsa <b>Tablero TV</b> arriba a la derecha, arrastra esa pestaña a tu pantalla y activa el audio ahí.</p>
+            <strong>🎡 Turnos y Puntos</strong>
+            <p>Gira la ruleta y pide una consonante. Cada aparición multiplica los puntos. Comprar vocal cuesta <b>${formatPoints(VOWEL_COST)}</b>.</p>
           </div>
           <div class="guide-step-card">
-            <strong>2. Sigue la barra 1-2-3</strong>
-            <p>En <b>En Vivo</b> verás siempre iluminado el siguiente paso: Girar, elegir letra (con el número de aciertos) o Resolver.</p>
+            <strong>⏱️ Tiempos (${TURN_SECONDS}s)</strong>
+            <p>Usa el botón <b>Reloj ${TURN_SECONDS}s</b> cuando alguien piense demasiado. Si se acaba el tiempo o falla la letra, pasa el turno.</p>
           </div>
           <div class="guide-step-card">
-            <strong>3. Anima la partida</strong>
-            <p>Usa <b>Reacciones TV</b> o la pestaña <b>Efectos</b> para lanzar aplausos, redobles, reloj de 10s o confeti en cualquier momento.</p>
+            <strong>⚡ Penalizaciones</strong>
+            <p><b>QUIEBRA</b> borra los puntos de ronda y cede turno; <b>PIERDE TURNO</b> cede turno; <b>COMODÍN</b> suma +1 y juega por ${formatPoints(WILDCARD_BONUS_VALUE)}.</p>
           </div>
         </div>
 
-        <div class="shortcut-row">
-          <span class="kbd-pill"><kbd>Espacio</kbd> Girar ruleta</span>
-          <span class="kbd-pill"><kbd>A – Z / Ñ</kbd> Elegir letra</span>
-          <span class="kbd-pill"><kbd>Ctrl + Z</kbd> Deshacer acción</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <span class="kbd-pill"><kbd>Espacio</kbd> Girar</span>
+            <span class="kbd-pill"><kbd>A – Z / Ñ</kbd> Letra</span>
+            <span class="kbd-pill"><kbd>Ctrl + Z</kbd> Deshacer</span>
+          </div>
+          <button type="button" class="btn btn-primary-tv btn-sm" id="btn-modal-show-rules-tv">
+            📖 Proyectar Reglas en la TV
+          </button>
         </div>
       </div>
     </div>
@@ -460,12 +481,10 @@ export function mountHostView(root) {
     <div class="studio-toast" id="host-toast" role="status" aria-live="polite"></div>
   `;
 
-  // Fallback logo
   const logoImg = root.querySelector('#host-logo-img');
   const logoWrap = root.querySelector('#host-logo-wrap');
   logoImg.addEventListener('error', () => logoWrap.classList.add('is-fallback'));
 
-  // Referencias del DOM
   const tvStatusEl = root.querySelector('#host-tv-status');
   const tvStatusTextEl = root.querySelector('#host-tv-status-text');
   const openTvBtn = root.querySelector('#btn-open-tv');
@@ -474,9 +493,11 @@ export function mountHostView(root) {
   const helpBtn = root.querySelector('#btn-open-help');
   const helpModalEl = root.querySelector('#help-modal');
   const closeHelpBtn = root.querySelector('#btn-close-help');
+  const modalShowRulesBtn = root.querySelector('#btn-modal-show-rules-tv');
 
   const navTeamsCountEl = root.querySelector('#nav-teams-count');
   const navPhrasesCountEl = root.querySelector('#nav-phrases-count');
+  const tvScreenPillsEl = root.querySelector('#tv-screen-pills');
   const guidedStepperEl = root.querySelector('#guided-stepper');
   const guidedCoachMsgEl = root.querySelector('#guided-coach-msg');
 
@@ -581,8 +602,24 @@ export function mountHostView(root) {
     state.statusMessage = reasonMessage || `Turno de ${nextTeam.name} · ¡Gira la ruleta!`;
   }
 
+  function handleSetTvScreen(screenName, { playIntro = false } = {}) {
+    const valid = screenName === 'intro' || screenName === 'rules' ? screenName : 'game';
+    state.tvScreen = valid;
+    sync.saveStateSnapshot(state);
+    sync.send('TV_SCREEN', { screen: valid, playIntro });
+    sync.send('STATE_SYNC', { state, animateReveals: false });
+    render();
+
+    const names = {
+      intro: '🎬 Pantalla de Presentación proyectada en TV',
+      rules: '📖 Reglas del Juego proyectadas en TV',
+      game: '🎮 Tablero de Juego activo en TV',
+    };
+    showToast(names[valid]);
+  }
+
   // =========================================================================
-  // Lógica de Juego y Efectos Sincronizados
+  // Lógica de Juego (100% Puntos)
   // =========================================================================
 
   function handleSpinWheel() {
@@ -596,6 +633,7 @@ export function mountHostView(root) {
     const plan = computeSpinPlan(state.wheelAngle || 0);
     const activeTeam = getActiveTeam();
 
+    state.tvScreen = 'game';
     state.phase = 'SPINNING';
     state.activeSpin = plan;
     state.currentSegment = null;
@@ -637,16 +675,16 @@ export function mountHostView(root) {
         team.wildcards = (team.wildcards || 0) + 1;
         state.currentWheelValue = WILDCARD_BONUS_VALUE;
         state.phase = 'PICK_CONSONANT';
-        state.statusMessage = `★ ¡COMODÍN para ${team.name}! Elige consonante por ${formatCurrency(WILDCARD_BONUS_VALUE)}`;
+        state.statusMessage = `★ ¡COMODÍN para ${team.name}! Consonante vale ${formatPoints(WILDCARD_BONUS_VALUE)}`;
         commitAndBroadcast();
         sync.send('FX_TRIGGER', { kind: 'WILDCARD', teamName: team.name });
         showToast(`★ ¡${team.name} obtuvo un COMODÍN!`);
       } else {
         state.currentWheelValue = seg.value;
         state.phase = 'PICK_CONSONANT';
-        state.statusMessage = `Salió ${formatCurrency(seg.value)} · Elige una consonante`;
+        state.statusMessage = `Salió ${formatPoints(seg.value)} · Elige una consonante`;
         commitAndBroadcast();
-        showToast(`🎡 Ruleta cayó en ${formatCurrency(seg.value)}`);
+        showToast(`🎡 Ruleta cayó en ${formatPoints(seg.value)}`);
       }
     }, plan.durationMs + 140);
   }
@@ -663,11 +701,12 @@ export function mountHostView(root) {
 
     const team = getActiveTeam();
     if (asVowel && team.roundScore < VOWEL_COST) {
-      showToast(`${team.name} necesita ${formatCurrency(VOWEL_COST)} en ronda para comprar vocal.`);
+      showToast(`${team.name} necesita ${formatPoints(VOWEL_COST)} en ronda para comprar vocal.`);
       return;
     }
 
     pushUndo();
+    state.tvScreen = 'game';
 
     if (asVowel) {
       team.roundScore = Math.max(0, team.roundScore - VOWEL_COST);
@@ -687,7 +726,7 @@ export function mountHostView(root) {
         const unitValue = state.currentWheelValue > 0 ? state.currentWheelValue : 100;
         earned = unitValue * occurrences;
         team.roundScore += earned;
-        state.statusMessage = `✔ ¡${occurrences} "${base}"! ${team.name} suma ${formatCurrency(earned)}`;
+        state.statusMessage = `✔ ¡${occurrences} "${base}"! ${team.name} suma ${formatPoints(earned)}`;
       } else {
         state.statusMessage = `✔ Vocal "${base}" comprada (${occurrences} en el panel)`;
       }
@@ -730,6 +769,7 @@ export function mountHostView(root) {
       if (isSpanishLetter(ch)) allLetters.add(normalizeSpanishLetter(ch));
     }
     state.revealedLetters = Array.from(allLetters);
+    state.tvScreen = 'game';
     const wonPoints = team.roundScore;
     team.totalScore += wonPoints;
     state.phase = 'ROUND_WON';
@@ -738,7 +778,7 @@ export function mountHostView(root) {
       pointsWon: wonPoints,
       phraseText: state.phraseText,
     };
-    state.statusMessage = `🏆 ¡${team.name} resolvió el panel y suma ${formatCurrency(wonPoints)}!`;
+    state.statusMessage = `🏆 ¡${team.name} resolvió el panel y suma ${formatPoints(wonPoints)}!`;
     commitAndBroadcast({ animateReveals: true });
     sync.send('FX_TRIGGER', {
       kind: 'SOLVE_VICTORY',
@@ -780,7 +820,11 @@ export function mountHostView(root) {
     state.statusMessage = `Nueva frase: ${item.category} · Turno de ${getActiveTeam().name}`;
 
     commitAndBroadcast({ animateReveals: false });
-    if (goLive) switchTab('live');
+    if (goLive) {
+      state.tvScreen = 'game';
+      sync.send('TV_SCREEN', { screen: 'game' });
+      switchTab('live');
+    }
     showToast(`Frase #${safeIdx + 1} cargada en TV`);
   }
 
@@ -822,12 +866,12 @@ export function mountHostView(root) {
       }
       countdownActive = true;
       if (countdownStopTimer) clearTimeout(countdownStopTimer);
-      sync.send('FX_TRIGGER', { kind: 'COUNTDOWN_START', seconds: 10 });
-      showToast('⏱️ Cuenta regresiva de 10s en TV');
+      sync.send('FX_TRIGGER', { kind: 'COUNTDOWN_START', seconds: TURN_SECONDS });
+      showToast(`⏱️ Cuenta regresiva de ${TURN_SECONDS}s en TV`);
       countdownStopTimer = setTimeout(() => {
         countdownActive = false;
         render();
-      }, 11200);
+      }, (TURN_SECONDS + 1.2) * 1000);
       render();
       return;
     }
@@ -838,12 +882,13 @@ export function mountHostView(root) {
     });
 
     const labels = {
-      DRUMROLL: '🥁 Redoble de tambores en TV',
-      APPLAUSE: '👏 Aplausos enviados a TV',
+      SHOW_INTRO: '🎬 Fanfarria de entrada del programa en TV',
+      DRUMROLL: '🥁 Redoble de tarola en TV',
+      APPLAUSE: '👏 Aplausos de estudio en TV',
       CONFETTI_BURST: '🎉 Lluvia de confeti en TV',
-      FANFARE: '🎺 Fanfarria enviada a TV',
-      BELL_HIT: '🔔 Campana de acierto',
-      LETTER_MISS: '✖️ Chicharra enviada a TV',
+      FANFARE: '🎺 Fanfarria Big-Band en TV',
+      BELL_HIT: '🔔 Campana de acierto en TV',
+      LETTER_MISS: '✖️ Chicharra de error en TV',
       WILDCARD: '★ Brillo de Comodín en TV',
     };
     showToast(labels[fxId] || 'Efecto enviado a TV');
@@ -879,7 +924,7 @@ export function mountHostView(root) {
   }
 
   function handleSetTeamCount(count) {
-    const targetCount = Math.max(2, Math.min(4, count));
+    const targetCount = Math.max(2, Math.min(6, count));
     if (state.teams.length === targetCount) return;
     pushUndo();
     state.teams = Array.from({ length: targetCount }, (_, i) =>
@@ -903,16 +948,17 @@ export function mountHostView(root) {
     pushUndo();
     team.wildcards -= 1;
     state.activeTeamIndex = teamIndex;
+    state.tvScreen = 'game';
     state.currentWheelValue = WILDCARD_BONUS_VALUE;
     state.phase = 'PICK_CONSONANT';
-    state.statusMessage = `★ ${team.name} usó su Comodín · Juega por ${formatCurrency(WILDCARD_BONUS_VALUE)}`;
+    state.statusMessage = `★ ${team.name} usó su Comodín · Juega por ${formatPoints(WILDCARD_BONUS_VALUE)}`;
     commitAndBroadcast({ animateReveals: false });
     sync.send('FX_TRIGGER', { kind: 'WILDCARD', teamName: team.name });
     showToast(`★ ${team.name} activó su Comodín`);
   }
 
   function handleResetGame() {
-    if (!window.confirm('¿Reiniciar todos los puntajes y comenzar desde la frase 1?')) return;
+    if (!window.confirm('¿Reiniciar todos los puntos y volver a la pantalla de presentación?')) return;
     cancelActiveSpinTimer();
     pushUndo();
     const prevTeams = state.teams.map((t) => ({ name: t.name, icon: t.icon, color: t.color }));
@@ -934,26 +980,34 @@ export function mountHostView(root) {
   }
 
   // =========================================================================
-  // Renderizado Limpio por Secciones
+  // Renderizado por Secciones
   // =========================================================================
 
   function renderGuidedBanner() {
+    tvScreenPillsEl.querySelectorAll('.tv-screen-pill').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.tvScreen === (state.tvScreen || 'intro'));
+    });
+
     const team = getActiveTeam();
     let currentStep = 1;
     let coach = `Paso 1: Pulsa GIRAR RULETA para ${team.name}`;
 
-    if (state.phase === 'SPINNING') {
+    if (state.tvScreen === 'intro') {
+      coach = 'TV en Pantalla de Presentación · Pulsa "Reglas" o "Tablero en Vivo" cuando estén listos';
+    } else if (state.tvScreen === 'rules') {
+      coach = 'TV mostrando Reglas Oficiales · Pulsa "Tablero en Vivo" para comenzar la ronda 1';
+    } else if (state.phase === 'SPINNING') {
       currentStep = 1;
-      coach = `Girando la ruleta para ${team.name}... espera el resultado`;
+      coach = `Girando la ruleta para ${team.name}...`;
     } else if (state.phase === 'PICK_CONSONANT') {
       currentStep = 2;
-      coach = `Paso 2: Salió ${formatCurrency(state.currentWheelValue)} — Toca una consonante del teclado`;
+      coach = `Paso 2: Salió ${formatPoints(state.currentWheelValue)} — Toca una consonante`;
     } else if (state.phase === 'ROUND_WON') {
       currentStep = 3;
       coach = `¡Panel resuelto por ${team.name}! Pulsa "Siguiente" para la próxima frase`;
     } else if (state.revealedLetters.length > 0) {
       currentStep = 3;
-      coach = `Turno de ${team.name}: puedes volver a girar, comprar vocal o pulsar Resolver`;
+      coach = `Turno de ${team.name}: vuelve a girar, compra vocal o pulsa Resolver`;
     }
 
     guidedStepperEl.querySelectorAll('.step-chip').forEach((chip) => {
@@ -964,7 +1018,7 @@ export function mountHostView(root) {
     guidedCoachMsgEl.textContent = coach;
     spinBtn.classList.toggle(
       'is-recommended',
-      state.phase === 'READY_TO_SPIN' && state.revealedLetters.length === 0
+      state.tvScreen === 'game' && state.phase === 'READY_TO_SPIN' && state.revealedLetters.length === 0
     );
   }
 
@@ -1009,8 +1063,8 @@ export function mountHostView(root) {
 
     consonantHintEl.textContent =
       state.currentWheelValue > 0
-        ? `Premio activo: ${formatCurrency(state.currentWheelValue)} por letra`
-        : 'Premio base $100 (gira la ruleta para premio mayor)';
+        ? `Premio activo: ${formatPoints(state.currentWheelValue)} por letra`
+        : 'Premio base 100 pts (gira la ruleta para premio mayor)';
 
     consonantsGridEl.innerHTML = CONSONANTS.map((letter) => {
       const count = counts[letter] || 0;
@@ -1034,8 +1088,8 @@ export function mountHostView(root) {
     const canAfford = activeTeam.roundScore >= VOWEL_COST;
     vowelHintEl.className = `kb-sub ${canAfford ? 'is-ok' : 'is-warn'}`;
     vowelHintEl.textContent = canAfford
-      ? `${activeTeam.name} tiene saldo suficiente (${formatCurrency(activeTeam.roundScore)}) ✓`
-      : `${activeTeam.name} necesita ${formatCurrency(VOWEL_COST)} en ronda`;
+      ? `${activeTeam.name} tiene puntos suficientes (${formatPoints(activeTeam.roundScore)}) ✓`
+      : `${activeTeam.name} necesita ${formatPoints(VOWEL_COST)} en ronda`;
 
     vowelsGridEl.innerHTML = VOWELS.map((letter) => {
       const count = counts[letter] || 0;
@@ -1062,14 +1116,15 @@ export function mountHostView(root) {
       .map((team, idx) => {
         const isActive = idx === state.activeTeamIndex;
         const accent = team.color || TEAM_ACCENTS[idx % TEAM_ACCENTS.length].color;
+        const { main } = splitFamilyName(team.name);
         return `
           <div class="mini-team-card ${isActive ? 'is-active' : ''}" style="--team-accent:${accent}" data-live-turn="${idx}" role="button" tabindex="0">
             <div class="mini-team-left">
               <span class="team-avatar">${team.icon || '⭐'}</span>
               <div style="min-width:0;">
-                <div class="mini-team-name">${escapeHtml(team.name)}</div>
+                <div class="mini-team-name" title="${escapeHtml(team.name)}">${escapeHtml(main)}</div>
                 <div class="mini-team-sub">
-                  ${isActive ? '<span class="turn-dot-pill">En turno</span>' : '<span>Toca para dar turno</span>'}
+                  ${isActive ? '<span class="turn-dot-pill">En turno</span>' : '<span>Toca para turno</span>'}
                   ${team.wildcards > 0 ? `<button type="button" class="btn btn-sm btn-gold-soft" data-use-wc="${idx}" style="padding:1px 6px;font-size:0.66rem;">★ ×${team.wildcards}</button>` : ''}
                 </div>
               </div>
@@ -1077,11 +1132,11 @@ export function mountHostView(root) {
             <div class="mini-team-scores">
               <div>
                 <span class="mini-score-lbl">Ronda</span>
-                <span class="mini-score-round tabular">${formatCurrency(team.roundScore)}</span>
+                <span class="mini-score-round tabular">${formatPointsNumber(team.roundScore)}</span>
               </div>
               <div>
                 <span class="mini-score-lbl">Total</span>
-                <span class="mini-score-total tabular">${formatCurrency(team.totalScore)}</span>
+                <span class="mini-score-total tabular">${formatPointsNumber(team.totalScore)}</span>
               </div>
             </div>
           </div>
@@ -1102,19 +1157,19 @@ export function mountHostView(root) {
         return `
           <article class="team-studio-card ${isActive ? 'is-active' : ''}" style="--team-accent:${accent}">
             <div style="display:flex;align-items:center;gap:8px;">
-              <button type="button" class="team-avatar" data-cycle-icon="${idx}" title="Cambiar ícono del equipo" style="border:1px solid var(--border-subtle);cursor:pointer;">
+              <button type="button" class="team-avatar" data-cycle-icon="${idx}" title="Cambiar ícono de la familia" style="border:1px solid var(--border-subtle);cursor:pointer;">
                 ${team.icon || '⭐'}
               </button>
-              <input type="text" class="studio-input" data-team-name="${idx}" value="${escapeHtml(team.name)}" maxlength="24" aria-label="Nombre equipo ${idx + 1}" />
+              <input type="text" class="studio-input" data-team-name="${idx}" value="${escapeHtml(team.name)}" maxlength="32" aria-label="Nombre familia ${idx + 1}" />
               <button type="button" class="btn btn-sm ${isActive ? 'btn-primary-tv' : ''}" data-set-turn="${idx}">
-                ${isActive ? 'En Turno' : 'Dar Turno'}
+                ${isActive ? 'En Turno' : 'Turno'}
               </button>
             </div>
 
             <div class="score-stepper-box">
               <div class="score-stepper-top">
-                <span class="mini-score-lbl">Puntaje de Ronda</span>
-                <span class="score-stepper-val tabular" style="color:var(--accent-primary);">${formatCurrency(team.roundScore)}</span>
+                <span class="mini-score-lbl">Puntos de Ronda</span>
+                <span class="score-stepper-val tabular" style="color:var(--accent-primary);">${formatPoints(team.roundScore)}</span>
               </div>
               <div class="score-stepper-btns">
                 <button type="button" class="btn btn-sm" data-adj="${idx}:roundScore:-500">-500</button>
@@ -1126,8 +1181,8 @@ export function mountHostView(root) {
 
             <div class="score-stepper-box">
               <div class="score-stepper-top">
-                <span class="mini-score-lbl">Acumulado Total</span>
-                <span class="score-stepper-val tabular">${formatCurrency(team.totalScore)}</span>
+                <span class="mini-score-lbl">Puntos Totales</span>
+                <span class="score-stepper-val tabular">${formatPoints(team.totalScore)}</span>
               </div>
               <div class="score-stepper-btns">
                 <button type="button" class="btn btn-sm" data-adj="${idx}:totalScore:-500">-500</button>
@@ -1213,10 +1268,10 @@ export function mountHostView(root) {
     muteBtn.innerHTML = state.muted ? icon('volumeOff') : icon('volumeOn');
     fxMuteBtn.textContent = state.muted ? 'Activar Audio' : 'Silenciar';
 
-    const volPct = Math.round((typeof state.volume === 'number' ? state.volume : 0.76) * 100);
+    const volPct = Math.round((typeof state.volume === 'number' ? state.volume : 0.82) * 100);
     volumeInputEl.value = String(volPct);
     volumePctLabelEl.textContent = `${volPct}%`;
-    quickTimerLabelEl.textContent = countdownActive ? 'Detener 10s' : 'Reloj 10s';
+    quickTimerLabelEl.textContent = countdownActive ? 'Detener' : `Reloj ${TURN_SECONDS}s`;
 
     categoryTextEl.textContent = state.category || 'GENERAL';
     phraseCounterEl.textContent = `Frase ${Math.min(state.phraseIndex + 1, phrases.length)} / ${phrases.length}`;
@@ -1255,6 +1310,13 @@ export function mountHostView(root) {
     if (tab) switchTab(tab.dataset.tab);
   });
 
+  tvScreenPillsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-tv-screen]');
+    if (!btn) return;
+    const target = btn.dataset.tvScreen;
+    handleSetTvScreen(target, { playIntro: target === 'intro' });
+  });
+
   root.querySelector('#btn-goto-teams').addEventListener('click', () => switchTab('teams'));
   root.querySelector('#btn-goto-fx').addEventListener('click', () => switchTab('fx'));
 
@@ -1271,6 +1333,10 @@ export function mountHostView(root) {
   closeHelpBtn.addEventListener('click', () => helpModalEl.classList.add('is-hidden'));
   helpModalEl.addEventListener('click', (e) => {
     if (e.target === helpModalEl) helpModalEl.classList.add('is-hidden');
+  });
+  modalShowRulesBtn.addEventListener('click', () => {
+    helpModalEl.classList.add('is-hidden');
+    handleSetTvScreen('rules');
   });
 
   toggleMaskBtn.addEventListener('click', () => {
@@ -1293,7 +1359,6 @@ export function mountHostView(root) {
   consonantsGridEl.addEventListener('click', onKeyboardClick);
   vowelsGridEl.addEventListener('click', onKeyboardClick);
 
-  // Clics en reacciones rápidas y Soundboard completo
   root.addEventListener('click', (e) => {
     const fxBtn = e.target.closest('[data-fx]');
     if (fxBtn) {
@@ -1301,7 +1366,6 @@ export function mountHostView(root) {
     }
   });
 
-  // Clics en marcador en vivo
   liveTeamsListEl.addEventListener('click', (e) => {
     const wcBtn = e.target.closest('[data-use-wc]');
     if (wcBtn) {
@@ -1315,7 +1379,6 @@ export function mountHostView(root) {
     }
   });
 
-  // Pestaña Equipos
   teamCountTabsEl.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-teams]');
     if (btn) handleSetTeamCount(Number(btn.dataset.teams));
@@ -1354,12 +1417,11 @@ export function mountHostView(root) {
     if (!inp) return;
     const idx = Number(inp.dataset.teamName);
     if (state.teams[idx]) {
-      state.teams[idx].name = inp.value.trim() || `Equipo ${idx + 1}`;
+      state.teams[idx].name = inp.value.trim() || `Familia ${idx + 1}`;
       commitAndBroadcast({ animateReveals: false });
     }
   });
 
-  // Pestaña Frases
   textInputEl.addEventListener('input', () => {
     const val = textInputEl.value.trim();
     if (!val) {
@@ -1497,7 +1559,6 @@ export function mountHostView(root) {
     showToast('15 frases iniciales restauradas');
   });
 
-  // Atajos de teclado rápidos en modo En Vivo
   const onKeyDown = (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -1531,7 +1592,6 @@ export function mountHostView(root) {
   };
   window.addEventListener('keydown', onKeyDown);
 
-  // Sincronización con Tablero TV
   sync.subscribe((msg) => {
     if (msg.type === 'REQUEST_STATE') {
       tvLastSeenAt = Date.now();

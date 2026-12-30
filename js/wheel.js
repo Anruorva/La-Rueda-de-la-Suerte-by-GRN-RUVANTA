@@ -286,36 +286,40 @@ export class WheelRenderer {
       ctx.lineWidth = Math.max(1.3, size * 0.004);
       ctx.stroke();
 
-      // Texto radial nítido y de alto contraste
+      // Texto radial nítido y de alto contraste optimizado para TV de 55" a distancia
       ctx.save();
       ctx.rotate(midA);
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
 
-      const isLongText = seg.label.length > 6;
+      const displayLabel =
+        seg.type === 'points'
+          ? seg.shortLabel
+          : seg.type === 'wildcard'
+            ? '★ COMODÍN'
+            : seg.label;
+      const isLongText = displayLabel.length > 5;
       const fontSize = Math.max(
-        10,
-        Math.round(size * (isLongText ? 0.031 : seg.value >= 1000 ? 0.044 : 0.048))
+        11,
+        Math.round(size * (isLongText ? 0.034 : seg.value >= 1000 ? 0.049 : 0.055))
       );
       ctx.font = `900 ${fontSize}px 'Montserrat', system-ui, sans-serif`;
 
-      const textX = wheelR * 0.89;
-      if (seg.textColor === '#FFFFFF' || seg.textColor === '#E8F7FF' || seg.textColor === '#FF5C8D') {
-        ctx.shadowColor = 'rgba(7, 21, 38, 0.85)';
-        ctx.shadowBlur = 4;
-      } else {
-        ctx.shadowColor = 'rgba(255, 255, 255, 0.35)';
-        ctx.shadowBlur = 2;
-      }
-
+      const textX = wheelR * 0.895;
+      const isDarkText = seg.textColor === '#071526';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2.2, fontSize * 0.14);
+      ctx.strokeStyle = isDarkText ? 'rgba(255, 255, 255, 0.45)' : 'rgba(7, 21, 38, 0.78)';
       ctx.fillStyle = seg.textColor;
+
       if (seg.type === 'lose_turn') {
+        ctx.strokeText('PIERDE', textX, -fontSize * 0.52);
         ctx.fillText('PIERDE', textX, -fontSize * 0.52);
+        ctx.strokeText('TURNO', textX, fontSize * 0.52);
         ctx.fillText('TURNO', textX, fontSize * 0.52);
-      } else if (seg.type === 'wildcard') {
-        ctx.fillText('★ COMODÍN', textX, 0);
       } else {
-        ctx.fillText(seg.label, textX, 0);
+        ctx.strokeText(displayLabel, textX, 0);
+        ctx.fillText(displayLabel, textX, 0);
       }
       ctx.restore();
     }

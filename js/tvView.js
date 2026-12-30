@@ -1,7 +1,9 @@
 /**
- * Vista Modo Tablero TV (?modo=tv).
- * Proyección limpia 100vh sin scroll, con soporte de tema Oscuro/Claro sincronizado,
- * marquesina dorada, volteo 3D, ruleta física, confeti, cuenta regresiva 10s y efectos en vivo.
+ * Vista Modo Tablero TV (?modo=tv) optimizada para TV de 55 pulgadas a distancia.
+ * Incluye 3 pantallas sincronizadas desde el Presentador:
+ *  1) Pantalla de Presentación tipo Programa de TV (Intro con logo gigante y 5 familias)
+ *  2) Pantalla Oficial de Reglas e Instrucciones (legible para toda la familia)
+ *  3) Tablero de Juego en Vivo (marquesina dorada, volteo 3D, ruleta física, puntos y audio TV)
  */
 
 import { AudioEngine } from './audio.js';
@@ -9,10 +11,15 @@ import { ConfettiController } from './confetti.js';
 import { icon } from './icons.js';
 import { loadPhrases } from './phrases.js';
 import {
+  TURN_SECONDS,
+  VOWEL_COST,
+  WILDCARD_BONUS_VALUE,
   buildBoardLayout,
   countLetterOccurrences,
   createInitialState,
-  formatCurrency,
+  formatPoints,
+  formatPointsNumber,
+  splitFamilyName,
 } from './state.js';
 import { SyncBus } from './sync.js';
 import { WheelRenderer } from './wheel.js';
@@ -39,6 +46,9 @@ export function mountTvView(root) {
     <div class="tv-marquee-edge tv-marquee-left" id="tv-marquee-left" aria-hidden="true"></div>
     <div class="tv-marquee-edge tv-marquee-right" id="tv-marquee-right" aria-hidden="true"></div>
 
+    <!-- ================================================================
+         PANTALLA 3 (BASE): TABLERO DE JUEGO EN VIVO (55" TV)
+         ================================================================ -->
     <div class="tv-shell">
       <header class="tv-header">
         <div class="tv-header-lights" id="tv-header-lights" aria-hidden="true"></div>
@@ -61,7 +71,7 @@ export function mountTvView(root) {
         <div class="tv-utility-actions">
           <button type="button" class="tv-audio-btn" id="btn-tv-audio-fs" title="Activar audio y pantalla completa">
             <span id="tv-audio-icon">${icon('volumeOn')}</span>
-            <span id="tv-audio-label">Activar Audio / Pantalla Completa</span>
+            <span id="tv-audio-label">Audio / Pantalla Completa</span>
           </button>
         </div>
       </header>
@@ -85,12 +95,111 @@ export function mountTvView(root) {
         </section>
       </main>
 
-      <footer class="tv-scoreboard" id="tv-scoreboard" aria-label="Marcador de equipos"></footer>
+      <footer class="tv-scoreboard" id="tv-scoreboard" aria-label="Marcador de familias"></footer>
     </div>
 
+    <!-- ================================================================
+         PANTALLA 1: PRESENTACIÓN TIPO PROGRAMA DE TV (INTRO SPLASH)
+         ================================================================ -->
+    <section class="tv-screen-layer" id="tv-intro-screen" aria-label="Presentación del programa">
+      <div class="tv-intro-beams" aria-hidden="true"></div>
+      <div class="tv-intro-content">
+        <div class="tv-intro-logo-stage">
+          <div class="tv-intro-logo-halo"></div>
+          <img src="./assets/logo-rueda.png" alt="La Rueda de la Suerte" />
+        </div>
+        <span class="tv-intro-kicker">★ Gran Noche Familiar · Edición 2027 ★</span>
+        <h2 class="tv-intro-headline">La Rueda de la Suerte</h2>
+        <div class="tv-intro-families" id="tv-intro-families"></div>
+        <div class="tv-intro-cta-row">
+          <button type="button" class="tv-intro-btn" id="btn-intro-audio">
+            ${icon('volumeOn', 'ui-icon ui-icon-lg')}
+            <span id="intro-audio-label">Activar Audio TV y Pantalla Completa</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         PANTALLA 2: INSTRUCCIONES Y REGLAS DEL JUEGO (55" TV)
+         ================================================================ -->
+    <section class="tv-screen-layer" id="tv-rules-screen" aria-label="Instrucciones y reglas del juego">
+      <div class="tv-rules-container">
+        <div class="tv-rules-header">
+          <div class="tv-brand-cluster">
+            <div class="brand-emblem tv-logo">
+              <img src="./assets/logo-rueda.png" alt="La Rueda de la Suerte" />
+            </div>
+            <div>
+              <span class="tv-edition-seal">★ Reglas Oficiales · Familia 2027</span>
+              <h2 class="tv-rules-title">¿Cómo se juega?</h2>
+            </div>
+          </div>
+          <button type="button" class="tv-audio-btn" id="btn-rules-audio">
+            ${icon('fullscreen')}
+            <span>Audio / Pantalla Completa</span>
+          </button>
+        </div>
+
+        <div class="tv-rules-grid">
+          <article class="tv-rule-card" style="--rule-accent:#1DE9FF">
+            <div class="tv-rule-head">
+              <span class="tv-rule-emoji">🎡</span>
+              <h3>1. Gira y Acumula Puntos</h3>
+            </div>
+            <ul class="tv-rule-list">
+              <li>En su turno, la familia <strong>gira la ruleta</strong> y dice una <strong>consonante</strong>.</li>
+              <li>Si la letra aparece en el panel, ganan <strong>puntos × cada aparición</strong> y <strong>siguen jugando</strong>.</li>
+              <li>¡Todos los premios son en <strong>puntos</strong>!</li>
+            </ul>
+          </article>
+
+          <article class="tv-rule-card" style="--rule-accent:#F5B935">
+            <div class="tv-rule-head">
+              <span class="tv-rule-emoji">🔤</span>
+              <h3>2. Comprar Vocal y Resolver</h3>
+            </div>
+            <ul class="tv-rule-list">
+              <li>Pueden <strong>comprar una vocal por ${formatPoints(VOWEL_COST)}</strong> usando sus puntos de ronda.</li>
+              <li>Si creen saber la frase completa, pueden pedir <strong>Resolver el Panel</strong>.</li>
+              <li>Solo la familia que resuelve la frase pasa sus <strong>puntos de ronda al Total</strong>.</li>
+            </ul>
+          </article>
+
+          <article class="tv-rule-card" style="--rule-accent:#7ED938">
+            <div class="tv-rule-head">
+              <span class="tv-rule-emoji">⏱️</span>
+              <h3>3. Tiempos y Cambio de Turno</h3>
+            </div>
+            <ul class="tv-rule-list">
+              <li>Cuando el presentador active el reloj, tienen <strong>${TURN_SECONDS} segundos</strong> para responder.</li>
+              <li>Si la letra <strong>no está</strong> en el tablero o se <strong>acaba el tiempo</strong>, pasa el turno.</li>
+              <li>También pasa el turno si fallan al intentar resolver la frase completa.</li>
+            </ul>
+          </article>
+
+          <article class="tv-rule-card" style="--rule-accent:#E83E8C">
+            <div class="tv-rule-head">
+              <span class="tv-rule-emoji">⚡</span>
+              <h3>4. Casillas y Penalizaciones</h3>
+            </div>
+            <ul class="tv-rule-list">
+              <li><strong>💥 QUIEBRA:</strong> pierden todos sus puntos de la <strong>ronda actual</strong> y ceden el turno.</li>
+              <li><strong>⏳ PIERDE TURNO:</strong> conservan sus puntos, pero pasa el turno a la siguiente familia.</li>
+              <li><strong>★ COMODÍN:</strong> ganan 1 Comodín y juegan por <strong>${formatPoints(WILDCARD_BONUS_VALUE)}</strong> por consonante.</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="tv-rules-footer">
+          🏆 ¡La familia con más puntos totales al finalizar las rondas será la Gran Campeona 2027!
+        </div>
+      </div>
+    </section>
+
     <div class="tv-countdown-badge" id="tv-countdown-badge" aria-live="polite">
-      <span class="tv-countdown-num tabular" id="tv-countdown-num">10</span>
-      <span class="tv-countdown-lbl">TIEMPO</span>
+      <span class="tv-countdown-num tabular" id="tv-countdown-num">${TURN_SECONDS}</span>
+      <span class="tv-countdown-lbl">SEGUNDOS</span>
     </div>
 
     <canvas id="tv-confetti-canvas" class="tv-confetti-canvas"></canvas>
@@ -120,6 +229,13 @@ export function mountTvView(root) {
   populateMarquees();
   window.addEventListener('resize', populateMarquees);
 
+  const introScreenEl = root.querySelector('#tv-intro-screen');
+  const introFamiliesEl = root.querySelector('#tv-intro-families');
+  const introAudioBtn = root.querySelector('#btn-intro-audio');
+  const introAudioLabelEl = root.querySelector('#intro-audio-label');
+  const rulesScreenEl = root.querySelector('#tv-rules-screen');
+  const rulesAudioBtn = root.querySelector('#btn-rules-audio');
+
   const categoryEl = root.querySelector('#tv-category');
   const boardFrameEl = root.querySelector('#tv-board-frame');
   const boardGridEl = root.querySelector('#tv-board-grid');
@@ -142,7 +258,11 @@ export function mountTvView(root) {
     onPegTick: (speedRatio) => audio.playWheelTick(speedRatio),
   });
 
-  let currentState = sync.loadStateSnapshot() || createInitialState(loadPhrases());
+  const loadedSnap = sync.loadStateSnapshot();
+  let currentState =
+    loadedSnap && loadedSnap.version >= 3
+      ? loadedSnap
+      : createInitialState(loadPhrases(), 5);
   let renderedPhraseKey = '';
   let previousRevealedSet = new Set();
   let revealTimers = [];
@@ -154,6 +274,16 @@ export function mountTvView(root) {
     const resolved = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', resolved);
     wheel.setTheme(resolved);
+  }
+
+  function applyTvScreen(screenName) {
+    const mode = screenName === 'intro' || screenName === 'rules' ? screenName : 'game';
+    introScreenEl.classList.toggle('is-active', mode === 'intro');
+    rulesScreenEl.classList.toggle('is-active', mode === 'rules');
+    if (mode !== 'game') {
+      stopCountdown();
+      hideFullscreenFx();
+    }
   }
 
   function clearRevealTimers() {
@@ -169,9 +299,9 @@ export function mountTvView(root) {
     countdownBadgeEl.classList.remove('is-visible', 'is-urgent');
   }
 
-  function startCountdown(seconds = 10) {
+  function startCountdown(seconds = TURN_SECONDS) {
     stopCountdown();
-    let remaining = Math.max(1, Math.min(30, Number(seconds) || 10));
+    let remaining = Math.max(1, Math.min(30, Number(seconds) || TURN_SECONDS));
     countdownNumEl.textContent = String(remaining);
     countdownBadgeEl.classList.add('is-visible');
     countdownBadgeEl.classList.toggle('is-urgent', remaining <= 3);
@@ -299,7 +429,7 @@ export function mountTvView(root) {
     });
 
     if (newlyRevealedTiles.length > 0) {
-      const staggerMs = newlyRevealedTiles.length > 7 ? 55 : 165;
+      const staggerMs = newlyRevealedTiles.length > 7 ? 55 : 175;
       newlyRevealedTiles.forEach((tile, idx) => {
         const timerId = setTimeout(() => {
           tile.classList.add('is-revealed', 'is-just-revealed');
@@ -342,9 +472,9 @@ export function mountTvView(root) {
     if (state.currentSegment) {
       const seg = state.currentSegment;
       if (seg.type === 'points') {
-        wheelCalloutEl.textContent = `${formatCurrency(seg.value)} · ELIGE CONSONANTE`;
+        wheelCalloutEl.textContent = `${formatPoints(seg.value)} · CONSONANTE`;
       } else if (seg.type === 'wildcard') {
-        wheelCalloutEl.textContent = `★ COMODÍN (${formatCurrency(seg.value)})`;
+        wheelCalloutEl.textContent = `★ COMODÍN (${formatPoints(seg.value)})`;
       } else {
         wheelCalloutEl.textContent = seg.label;
       }
@@ -353,31 +483,53 @@ export function mountTvView(root) {
     wheelCalloutEl.textContent = '¡GIRA LA RULETA!';
   }
 
+  function renderIntroFamilies(state) {
+    introFamiliesEl.innerHTML = (state.teams || [])
+      .map(
+        (team) => `
+          <span class="tv-intro-family-pill" style="--team-accent:${team.color || '#1DE9FF'}">
+            <span>${team.icon || '⭐'}</span>
+            <span>${escapeHtml(team.name)}</span>
+          </span>
+        `
+      )
+      .join('');
+  }
+
   function renderScoreboard(state) {
-    scoreboardEl.innerHTML = (state.teams || [])
+    const teams = state.teams || [];
+    scoreboardEl.style.setProperty('--team-count', String(Math.max(2, teams.length)));
+
+    scoreboardEl.innerHTML = teams
       .map((team, idx) => {
         const isActive = idx === state.activeTeamIndex;
         const accent = team.color || '#1DE9FF';
-        const avatar = team.icon ? `${team.icon} ` : '';
+        const { prefix, main } = splitFamilyName(team.name);
         const wildcardsHtml =
-          team.wildcards > 0
-            ? `<span class="tv-team-wildcards">★ Comodín ×${team.wildcards}</span>`
-            : '';
+          team.wildcards > 0 ? `<span class="tv-team-wildcards">★ ×${team.wildcards}</span>` : '';
+
         return `
           <article class="tv-team-card ${isActive ? 'is-active' : ''}" style="--team-accent:${accent}">
-            <div class="tv-team-meta">
-              ${isActive ? '<span class="tv-team-turn-pill">▶ En Turno</span>' : ''}
-              <div class="tv-team-name">${avatar}${escapeHtml(team.name)}</div>
-              ${wildcardsHtml}
+            <div>
+              <div class="tv-team-header-row">
+                ${
+                  isActive
+                    ? '<span class="tv-team-turn-pill">▶ EN TURNO</span>'
+                    : `<span class="tv-family-eyebrow">${team.icon || '⭐'} ${prefix || 'EQUIPO'}</span>`
+                }
+                ${wildcardsHtml}
+              </div>
+              <div class="tv-team-name" title="${escapeHtml(team.name)}">${escapeHtml(main)}</div>
             </div>
+
             <div class="tv-team-scores">
               <div class="tv-score-box">
                 <span class="tv-score-label">Ronda</span>
-                <span class="tv-score-round tabular">${formatCurrency(team.roundScore)}</span>
+                <span class="tv-score-round tabular">${formatPointsNumber(team.roundScore)}<span class="tv-pts-unit">pts</span></span>
               </div>
-              <div class="tv-score-box">
+              <div class="tv-score-box is-right">
                 <span class="tv-score-label">Total</span>
-                <span class="tv-score-total tabular">${formatCurrency(team.totalScore)}</span>
+                <span class="tv-score-total tabular">${formatPointsNumber(team.totalScore)}<span class="tv-pts-unit">pts</span></span>
               </div>
             </div>
           </article>
@@ -389,6 +541,7 @@ export function mountTvView(root) {
   function renderState(state, { animateReveals = true } = {}) {
     currentState = state;
     applyTheme(state.theme || 'dark');
+    applyTvScreen(state.tvScreen || 'intro');
     audio.setMuted(Boolean(state.muted));
     if (typeof state.volume === 'number') {
       audio.setVolume(state.volume);
@@ -414,6 +567,7 @@ export function mountTvView(root) {
       Boolean(state.lastLetterEvent && state.lastLetterEvent.count === 0)
     );
 
+    renderIntroFamilies(state);
     renderUsedLetters(state);
     renderWheelCallout(state);
     renderScoreboard(state);
@@ -434,28 +588,37 @@ export function mountTvView(root) {
       audioIconEl.innerHTML = icon('volumeOff');
       audioLabelEl.textContent = 'Silenciado';
       audioFsBtn.classList.add('is-ready');
+      introAudioLabelEl.textContent = 'Audio Silenciado desde Presentador';
       return;
     }
     if (audio.unlocked) {
       audioIconEl.innerHTML = document.fullscreenElement ? icon('volumeOn') : icon('fullscreen');
-      audioLabelEl.textContent = document.fullscreenElement ? 'Audio OK' : 'Pantalla Completa';
+      audioLabelEl.textContent = document.fullscreenElement ? 'Audio TV OK' : 'Pantalla Completa';
       audioFsBtn.classList.add('is-ready');
+      introAudioLabelEl.textContent = document.fullscreenElement
+        ? '🔊 Audio TV Activo · Esperando al Presentador'
+        : '🔊 Audio TV Activo · Toca para Pantalla Completa';
     } else {
       audioIconEl.innerHTML = icon('volumeOn');
-      audioLabelEl.textContent = 'Activar Audio / Pantalla Completa';
+      audioLabelEl.textContent = 'Audio / Pantalla Completa';
       audioFsBtn.classList.remove('is-ready');
+      introAudioLabelEl.textContent = 'Activar Audio TV y Pantalla Completa';
     }
   }
 
-  audioFsBtn.addEventListener('click', async () => {
+  async function handleUnlockAndFullscreen({ playIntroTheme = false } = {}) {
+    const wasUnlocked = audio.unlocked;
     await audio.unlock();
+    if (playIntroTheme && !wasUnlocked && audio.unlocked) {
+      audio.playShowIntro();
+    }
     if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
       try {
         await document.documentElement.requestFullscreen();
       } catch {
         // Ignorar si fullscreen no está permitido
       }
-    } else if (document.fullscreenElement && document.exitFullscreen) {
+    } else if (document.fullscreenElement && document.exitFullscreen && !playIntroTheme) {
       try {
         await document.exitFullscreen();
       } catch {
@@ -463,7 +626,11 @@ export function mountTvView(root) {
       }
     }
     updateAudioButtonUi();
-  });
+  }
+
+  audioFsBtn.addEventListener('click', () => handleUnlockAndFullscreen({ playIntroTheme: false }));
+  introAudioBtn.addEventListener('click', () => handleUnlockAndFullscreen({ playIntroTheme: true }));
+  rulesAudioBtn.addEventListener('click', () => handleUnlockAndFullscreen({ playIntroTheme: false }));
 
   document.addEventListener('fullscreenchange', updateAudioButtonUi);
 
@@ -477,6 +644,15 @@ export function mountTvView(root) {
         }
         break;
       }
+      case 'TV_SCREEN': {
+        const nextScreen = msg.payload?.screen || 'game';
+        currentState.tvScreen = nextScreen;
+        applyTvScreen(nextScreen);
+        if (msg.payload?.playIntro) {
+          audio.playShowIntro();
+        }
+        break;
+      }
       case 'THEME_CHANGE': {
         applyTheme(msg.payload?.theme || 'dark');
         currentState.theme = msg.payload?.theme || 'dark';
@@ -485,6 +661,8 @@ export function mountTvView(root) {
       case 'SPIN_START': {
         const plan = msg.payload?.plan;
         if (plan) {
+          currentState.tvScreen = 'game';
+          applyTvScreen('game');
           hideFullscreenFx();
           stopCountdown();
           wheelCalloutEl.classList.add('is-spinning');
@@ -520,16 +698,16 @@ export function mountTvView(root) {
           showFullscreenFx(
             'bankrupt',
             '¡QUIEBRA!',
-            `${teamName || 'Equipo'} pierde su puntaje de ronda y cede el turno`,
+            `${teamName || 'Familia'} pierde sus puntos de ronda y cede el turno`,
             '💥',
-            3000
+            3200
           );
         } else if (kind === 'LOSE_TURN') {
           audio.playLoseTurn();
           showFullscreenFx(
             'lose_turn',
             'PIERDE TURNO',
-            `${teamName || 'Equipo'} cede el turno al siguiente equipo`,
+            `${teamName || 'Familia'} cede el turno a la siguiente familia`,
             '⏳',
             2600
           );
@@ -538,20 +716,20 @@ export function mountTvView(root) {
           showFullscreenFx(
             'wildcard',
             '¡COMODÍN!',
-            `${teamName || 'Equipo'} gana +1 Comodín y juega por $500`,
+            `${teamName || 'Familia'} gana +1 Comodín y juega por ${formatPoints(WILDCARD_BONUS_VALUE)}`,
             '★',
             2900
           );
         } else if (kind === 'SOLVE_VICTORY') {
           stopCountdown();
           audio.playSolveVictory();
-          confetti.launch(5600);
+          confetti.launch(5800);
           showFullscreenFx(
             'victory',
             '¡PANEL RESUELTO!',
-            `${teamName || '¡Felicidades!'} suma ${formatCurrency(pointsWon || 0)} al total`,
+            `${teamName || '¡Felicidades!'} suma ${formatPoints(pointsWon || 0)} a su marcador total`,
             '🏆',
-            4600
+            4800
           );
         } else if (kind === 'LETTER_MISS') {
           audio.playLetterMiss();
@@ -563,22 +741,24 @@ export function mountTvView(root) {
           audio.playBuyVowel();
         } else if (kind === 'TURN_CHANGE') {
           audio.playTurnChange();
+        } else if (kind === 'SHOW_INTRO') {
+          audio.playShowIntro();
         } else if (kind === 'APPLAUSE') {
           audio.playApplause();
-          showFullscreenFx('applause', '¡APLAUSOS!', '¡Gran jugada en familia!', '👏', 2100);
+          showFullscreenFx('applause', '¡APLAUSOS!', '¡Gran jugada en familia!', '👏', 2200);
         } else if (kind === 'DRUMROLL') {
           audio.playDrumroll();
-          triggerSuspensePulse(2300);
+          triggerSuspensePulse(2400);
         } else if (kind === 'CONFETTI_BURST') {
           audio.playSoftConfirm();
-          confetti.launch(4200);
+          confetti.launch(4400);
         } else if (kind === 'FANFARE') {
           audio.playSolveVictory();
-          confetti.launch(3800);
+          confetti.launch(4000);
         } else if (kind === 'BELL_HIT') {
           audio.playLetterHit(3);
         } else if (kind === 'COUNTDOWN_START') {
-          startCountdown(seconds || 10);
+          startCountdown(seconds || TURN_SECONDS);
         } else if (kind === 'COUNTDOWN_STOP') {
           stopCountdown();
         }
