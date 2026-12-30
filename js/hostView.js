@@ -125,7 +125,7 @@ export function mountHostView(root) {
           <div class="studio-brand-copy">
             <h1>La Rueda de la Suerte</h1>
             <div class="studio-brand-meta">
-              <span class="studio-edition-tag">Familia 2027</span>
+              <span class="studio-edition-tag">Familia Vázquez López · 2027</span>
               <span class="tv-conn-pill" id="host-tv-status">
                 <span class="tv-conn-dot"></span>
                 <span id="host-tv-status-text">TV sin abrir</span>
@@ -436,16 +436,21 @@ export function mountHostView(root) {
           <div class="phrase-cards-list" id="editor-phrase-list"></div>
         </div>
       </section>
+
+      <footer class="studio-footer-credits" aria-label="Créditos y derechos de autor">
+        <span><strong>Edición Familia Vázquez López (Hermanos Vázquez) · © 2027 Grupo Ruvanta de Negocios Digitales (GRN RUVANTA®).</strong> Todos los derechos reservados.</span>
+        <span>Concepto y producción de <strong>RTS | Rubs TV Shows</strong>, en colaboración estratégica con <strong>RDS | Rubs Digital Studio</strong>.</span>
+      </footer>
     </div>
 
-    <!-- Modal de Reglas Oficiales y Guía Rápida -->
+    <!-- Modal de Reglas Oficiales, Información y Créditos -->
     <div class="studio-modal-backdrop is-hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
       <div class="studio-modal">
         <div class="card-header-row" style="margin:0;">
           <h2 id="help-modal-title" style="margin:0;font-family:var(--font-display);font-weight:900;font-size:1.1rem;">
-            Reglas del Juego y Guía del Presentador
+            Información, Reglas y Créditos · Familia Vázquez López
           </h2>
-          <button type="button" class="btn btn-icon" id="btn-close-help" aria-label="Cerrar guía">
+          <button type="button" class="btn btn-icon" id="btn-close-help" aria-label="Cerrar información">
             ${icon('x', 'ui-icon')}
           </button>
         </div>
@@ -463,6 +468,12 @@ export function mountHostView(root) {
             <strong>⚡ Penalizaciones</strong>
             <p><b>QUIEBRA</b> borra los puntos de ronda y cede turno; <b>PIERDE TURNO</b> cede turno; <b>COMODÍN</b> suma +1 y juega por ${formatPoints(WILDCARD_BONUS_VALUE)}.</p>
           </div>
+        </div>
+
+        <div class="modal-credits-box">
+          <strong>Especial Hermanos Vázquez — Familia Vázquez López 2027</strong>
+          <span>© 2027 Grupo Ruvanta de Negocios Digitales (GRN RUVANTA®). Todos los derechos reservados.</span>
+          <span>Concepto y producción de <strong>RTS | Rubs TV Shows</strong>, en colaboración estratégica con <strong>RDS | Rubs Digital Studio</strong>.</span>
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-top:10px;border-top:1px solid var(--border-subtle);">

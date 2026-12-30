@@ -59,7 +59,7 @@ export function mountTvView(root) {
           </div>
           <div class="tv-edition-block">
             <h1 class="tv-show-title">La Rueda de la Suerte</h1>
-            <span class="tv-edition-seal">★ Edición Familia 2027</span>
+            <span class="tv-edition-seal">★ Familia Vázquez López · 2027</span>
           </div>
         </div>
 
@@ -108,8 +108,9 @@ export function mountTvView(root) {
           <div class="tv-intro-logo-halo"></div>
           <img src="./assets/logo-rueda.png" alt="La Rueda de la Suerte" />
         </div>
-        <span class="tv-intro-kicker">★ Gran Noche Familiar · Edición 2027 ★</span>
+        <span class="tv-intro-kicker">★ Edición Familia Vázquez López · 2027 ★</span>
         <h2 class="tv-intro-headline">La Rueda de la Suerte</h2>
+        <p class="tv-intro-subtitle">Especial Hermanos Vázquez</p>
         <div class="tv-intro-families" id="tv-intro-families"></div>
         <div class="tv-intro-cta-row">
           <button type="button" class="tv-intro-btn" id="btn-intro-audio">
@@ -117,6 +118,10 @@ export function mountTvView(root) {
             <span id="intro-audio-label">Activar Audio TV y Pantalla Completa</span>
           </button>
         </div>
+        <footer class="tv-intro-credits">
+          <span><strong>© 2027 Grupo Ruvanta de Negocios Digitales (GRN RUVANTA®).</strong> Todos los derechos reservados.</span>
+          <span>Concepto y producción de <strong>RTS | Rubs TV Shows</strong>, en colaboración estratégica con <strong>RDS | Rubs Digital Studio</strong>.</span>
+        </footer>
       </div>
     </section>
 
@@ -131,7 +136,7 @@ export function mountTvView(root) {
               <img src="./assets/logo-rueda.png" alt="La Rueda de la Suerte" />
             </div>
             <div>
-              <span class="tv-edition-seal">★ Reglas Oficiales · Familia 2027</span>
+              <span class="tv-edition-seal">★ Familia Vázquez López · Especial Hermanos Vázquez 2027</span>
               <h2 class="tv-rules-title">¿Cómo se juega?</h2>
             </div>
           </div>
@@ -191,8 +196,13 @@ export function mountTvView(root) {
           </article>
         </div>
 
-        <div class="tv-rules-footer">
-          🏆 ¡La familia con más puntos totales al finalizar las rondas será la Gran Campeona 2027!
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div class="tv-rules-footer">
+            🏆 ¡La familia con más puntos totales será la Gran Campeona de los Hermanos Vázquez 2027!
+          </div>
+          <div class="tv-rules-credits">
+            © 2027 Grupo Ruvanta de Negocios Digitales (GRN RUVANTA®). Todos los derechos reservados. · Concepto y producción de RTS | Rubs TV Shows, en colaboración estratégica con RDS | Rubs Digital Studio.
+          </div>
         </div>
       </div>
     </section>
