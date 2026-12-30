@@ -1,11 +1,12 @@
 /**
  * Vista Modo Tablero TV (?modo=tv).
- * 100% limpia para proyectar en pantalla grande: sin scroll, sin menús de edición,
- * con marquesina dorada parpadeante, panel 3D, ruleta física en Canvas, audio y confeti.
+ * Proyección limpia 100vh sin scroll, con soporte de tema Oscuro/Claro sincronizado,
+ * marquesina dorada, volteo 3D, ruleta física, confeti, cuenta regresiva 10s y efectos en vivo.
  */
 
 import { AudioEngine } from './audio.js';
 import { ConfettiController } from './confetti.js';
+import { icon } from './icons.js';
 import { loadPhrases } from './phrases.js';
 import {
   buildBoardLayout,
@@ -59,7 +60,7 @@ export function mountTvView(root) {
 
         <div class="tv-utility-actions">
           <button type="button" class="tv-audio-btn" id="btn-tv-audio-fs" title="Activar audio y pantalla completa">
-            <span id="tv-audio-icon">🔊</span>
+            <span id="tv-audio-icon">${icon('volumeOn')}</span>
             <span id="tv-audio-label">Activar Audio / Pantalla Completa</span>
           </button>
         </div>
@@ -67,7 +68,7 @@ export function mountTvView(root) {
 
       <main class="tv-stage">
         <section class="tv-board-column" aria-label="Tablero de letras">
-          <div class="tv-board-frame">
+          <div class="tv-board-frame" id="tv-board-frame">
             <div class="tv-board-grid" id="tv-board-grid"></div>
           </div>
           <div class="tv-board-footer">
@@ -87,6 +88,11 @@ export function mountTvView(root) {
       <footer class="tv-scoreboard" id="tv-scoreboard" aria-label="Marcador de equipos"></footer>
     </div>
 
+    <div class="tv-countdown-badge" id="tv-countdown-badge" aria-live="polite">
+      <span class="tv-countdown-num tabular" id="tv-countdown-num">10</span>
+      <span class="tv-countdown-lbl">TIEMPO</span>
+    </div>
+
     <canvas id="tv-confetti-canvas" class="tv-confetti-canvas"></canvas>
 
     <div id="tv-fx-overlay" class="tv-fx-overlay" aria-live="assertive">
@@ -98,14 +104,10 @@ export function mountTvView(root) {
     </div>
   `;
 
-  // Fallback si la imagen del logo no cargara
   const logoImg = root.querySelector('#tv-logo-img');
   const logoWrap = root.querySelector('#tv-logo-wrap');
-  logoImg.addEventListener('error', () => {
-    logoWrap.classList.add('is-fallback');
-  });
+  logoImg.addEventListener('error', () => logoWrap.classList.add('is-fallback'));
 
-  // Poblar focos de marquesina perimetrales y de cabecera
   const populateMarquees = () => {
     const horizCount = Math.max(18, Math.floor(window.innerWidth / 46));
     const vertCount = Math.max(10, Math.floor(window.innerHeight / 48));
@@ -113,13 +115,13 @@ export function mountTvView(root) {
     createMarqueeBulbs(root.querySelector('#tv-marquee-bottom'), horizCount);
     createMarqueeBulbs(root.querySelector('#tv-marquee-left'), vertCount);
     createMarqueeBulbs(root.querySelector('#tv-marquee-right'), vertCount);
-    createMarqueeBulbs(root.querySelector('#tv-header-lights'), Math.max(12, Math.floor(horizCount * 0.72)));
+    createMarqueeBulbs(root.querySelector('#tv-header-lights'), Math.max(12, Math.floor(horizCount * 0.7)));
   };
   populateMarquees();
   window.addEventListener('resize', populateMarquees);
 
-  // Referencias del DOM
   const categoryEl = root.querySelector('#tv-category');
+  const boardFrameEl = root.querySelector('#tv-board-frame');
   const boardGridEl = root.querySelector('#tv-board-grid');
   const statusBannerEl = root.querySelector('#tv-status-banner');
   const usedLettersEl = root.querySelector('#tv-used-letters');
@@ -132,33 +134,83 @@ export function mountTvView(root) {
   const fxIconEl = root.querySelector('#tv-fx-icon');
   const fxTitleEl = root.querySelector('#tv-fx-title');
   const fxSubtitleEl = root.querySelector('#tv-fx-subtitle');
+  const countdownBadgeEl = root.querySelector('#tv-countdown-badge');
+  const countdownNumEl = root.querySelector('#tv-countdown-num');
 
   const confetti = new ConfettiController(root.querySelector('#tv-confetti-canvas'));
   const wheel = new WheelRenderer(root.querySelector('#tv-wheel-canvas'), {
-    onPegTick: (speedRatio) => {
-      audio.playWheelTick(speedRatio);
-    },
+    onPegTick: (speedRatio) => audio.playWheelTick(speedRatio),
   });
 
-  // Estado local de renderizado para animaciones fluidas sin reconstruir todo el DOM
   let currentState = sync.loadStateSnapshot() || createInitialState(loadPhrases());
   let renderedPhraseKey = '';
   let previousRevealedSet = new Set();
   let revealTimers = [];
   let fxTimeout = null;
+  let suspenseTimeout = null;
+  let countdownInterval = null;
+
+  function applyTheme(theme) {
+    const resolved = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', resolved);
+    wheel.setTheme(resolved);
+  }
 
   function clearRevealTimers() {
     revealTimers.forEach((id) => clearTimeout(id));
     revealTimers = [];
   }
 
-  function showFullscreenFx(kind, title, subtitle, icon, durationMs = 2800) {
+  function stopCountdown() {
+    if (countdownInterval) {
+      clearInterval(countdownInterval);
+      countdownInterval = null;
+    }
+    countdownBadgeEl.classList.remove('is-visible', 'is-urgent');
+  }
+
+  function startCountdown(seconds = 10) {
+    stopCountdown();
+    let remaining = Math.max(1, Math.min(30, Number(seconds) || 10));
+    countdownNumEl.textContent = String(remaining);
+    countdownBadgeEl.classList.add('is-visible');
+    countdownBadgeEl.classList.toggle('is-urgent', remaining <= 3);
+    audio.playCountdownTick(remaining);
+
+    countdownInterval = setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        countdownNumEl.textContent = String(remaining);
+        countdownBadgeEl.classList.toggle('is-urgent', remaining <= 3);
+        audio.playCountdownTick(remaining);
+      } else {
+        countdownNumEl.textContent = '0';
+        countdownBadgeEl.classList.add('is-urgent');
+        audio.playTimeUp();
+        clearInterval(countdownInterval);
+        countdownInterval = null;
+        setTimeout(() => {
+          countdownBadgeEl.classList.remove('is-visible', 'is-urgent');
+        }, 1200);
+      }
+    }, 1000);
+  }
+
+  function triggerSuspensePulse(ms = 2300) {
+    if (suspenseTimeout) clearTimeout(suspenseTimeout);
+    boardFrameEl.classList.add('is-suspense');
+    suspenseTimeout = setTimeout(() => {
+      boardFrameEl.classList.remove('is-suspense');
+    }, ms);
+  }
+
+  function showFullscreenFx(kind, title, subtitle, fxIcon, durationMs = 2800) {
     if (fxTimeout) {
       clearTimeout(fxTimeout);
       fxTimeout = null;
     }
     fxOverlayEl.className = `tv-fx-overlay fx-${kind} is-visible`;
-    fxIconEl.textContent = icon;
+    fxIconEl.textContent = fxIcon;
     fxTitleEl.textContent = title;
     fxSubtitleEl.textContent = subtitle;
 
@@ -241,13 +293,12 @@ export function mountTvView(root) {
         }
       } else if (!shouldReveal) {
         tile.classList.remove('is-revealed', 'is-just-revealed');
-      } else if (shouldReveal) {
+      } else {
         tile.classList.add('is-revealed');
       }
     });
 
     if (newlyRevealedTiles.length > 0) {
-      // Si se reveló todo de golpe (Resolver Panel), escalonado rápido; si fue una letra, cadencia clásica
       const staggerMs = newlyRevealedTiles.length > 7 ? 55 : 165;
       newlyRevealedTiles.forEach((tile, idx) => {
         const timerId = setTimeout(() => {
@@ -273,8 +324,7 @@ export function mountTvView(root) {
     usedLettersEl.innerHTML = used
       .map((letter) => {
         const hits = countLetterOccurrences(state.phraseText, letter);
-        const cls = hits > 0 ? 'is-hit' : 'is-miss';
-        return `<span class="tv-used-chip ${cls}">${letter}</span>`;
+        return `<span class="tv-used-chip ${hits > 0 ? 'is-hit' : 'is-miss'}">${letter}</span>`;
       })
       .join('');
   }
@@ -307,25 +357,27 @@ export function mountTvView(root) {
     scoreboardEl.innerHTML = (state.teams || [])
       .map((team, idx) => {
         const isActive = idx === state.activeTeamIndex;
+        const accent = team.color || '#1DE9FF';
+        const avatar = team.icon ? `${team.icon} ` : '';
         const wildcardsHtml =
           team.wildcards > 0
             ? `<span class="tv-team-wildcards">★ Comodín ×${team.wildcards}</span>`
             : '';
         return `
-          <article class="tv-team-card ${isActive ? 'is-active' : ''}">
+          <article class="tv-team-card ${isActive ? 'is-active' : ''}" style="--team-accent:${accent}">
             <div class="tv-team-meta">
               ${isActive ? '<span class="tv-team-turn-pill">▶ En Turno</span>' : ''}
-              <div class="tv-team-name">${escapeHtml(team.name)}</div>
+              <div class="tv-team-name">${avatar}${escapeHtml(team.name)}</div>
               ${wildcardsHtml}
             </div>
             <div class="tv-team-scores">
               <div class="tv-score-box">
                 <span class="tv-score-label">Ronda</span>
-                <span class="tv-score-round">${formatCurrency(team.roundScore)}</span>
+                <span class="tv-score-round tabular">${formatCurrency(team.roundScore)}</span>
               </div>
               <div class="tv-score-box">
                 <span class="tv-score-label">Total</span>
-                <span class="tv-score-total">${formatCurrency(team.totalScore)}</span>
+                <span class="tv-score-total tabular">${formatCurrency(team.totalScore)}</span>
               </div>
             </div>
           </article>
@@ -336,7 +388,11 @@ export function mountTvView(root) {
 
   function renderState(state, { animateReveals = true } = {}) {
     currentState = state;
+    applyTheme(state.theme || 'dark');
     audio.setMuted(Boolean(state.muted));
+    if (typeof state.volume === 'number') {
+      audio.setVolume(state.volume);
+    }
     updateAudioButtonUi();
 
     categoryEl.textContent = state.category || 'GENERAL';
@@ -346,6 +402,7 @@ export function mountTvView(root) {
       renderedPhraseKey = phraseKey;
       buildBoardDom(state.phraseText, state.revealedLetters);
       hideFullscreenFx();
+      stopCountdown();
       confetti.stop();
     } else {
       syncBoardReveals(state.revealedLetters, animateReveals);
@@ -374,17 +431,17 @@ export function mountTvView(root) {
 
   function updateAudioButtonUi() {
     if (currentState.muted) {
-      audioIconEl.textContent = '🔇';
+      audioIconEl.innerHTML = icon('volumeOff');
       audioLabelEl.textContent = 'Silenciado';
       audioFsBtn.classList.add('is-ready');
       return;
     }
     if (audio.unlocked) {
-      audioIconEl.textContent = document.fullscreenElement ? '🔊' : '⛶';
+      audioIconEl.innerHTML = document.fullscreenElement ? icon('volumeOn') : icon('fullscreen');
       audioLabelEl.textContent = document.fullscreenElement ? 'Audio OK' : 'Pantalla Completa';
       audioFsBtn.classList.add('is-ready');
     } else {
-      audioIconEl.textContent = '🔊';
+      audioIconEl.innerHTML = icon('volumeOn');
       audioLabelEl.textContent = 'Activar Audio / Pantalla Completa';
       audioFsBtn.classList.remove('is-ready');
     }
@@ -396,7 +453,7 @@ export function mountTvView(root) {
       try {
         await document.documentElement.requestFullscreen();
       } catch {
-        // Algunos contextos restringen fullscreen sin perder audio
+        // Ignorar si fullscreen no está permitido
       }
     } else if (document.fullscreenElement && document.exitFullscreen) {
       try {
@@ -410,7 +467,6 @@ export function mountTvView(root) {
 
   document.addEventListener('fullscreenchange', updateAudioButtonUi);
 
-  // Suscripción a eventos sincronizados desde el Presentador
   sync.subscribe((msg) => {
     switch (msg.type) {
       case 'STATE_SYNC': {
@@ -421,10 +477,16 @@ export function mountTvView(root) {
         }
         break;
       }
+      case 'THEME_CHANGE': {
+        applyTheme(msg.payload?.theme || 'dark');
+        currentState.theme = msg.payload?.theme || 'dark';
+        break;
+      }
       case 'SPIN_START': {
         const plan = msg.payload?.plan;
         if (plan) {
           hideFullscreenFx();
+          stopCountdown();
           wheelCalloutEl.classList.add('is-spinning');
           wheelCalloutEl.textContent = '✨ ¡GIRANDO RULETA!';
           wheel.spinToPlan(plan);
@@ -434,6 +496,7 @@ export function mountTvView(root) {
       case 'SPIN_CANCEL': {
         wheel.cancelSpin(msg.payload?.wheelAngle ?? 0);
         hideFullscreenFx();
+        stopCountdown();
         confetti.stop();
         break;
       }
@@ -443,8 +506,15 @@ export function mountTvView(root) {
         updateAudioButtonUi();
         break;
       }
+      case 'AUDIO_VOLUME': {
+        if (typeof msg.payload?.volume === 'number') {
+          audio.setVolume(msg.payload.volume);
+          currentState.volume = msg.payload.volume;
+        }
+        break;
+      }
       case 'FX_TRIGGER': {
-        const { kind, teamName, pointsWon, letter } = msg.payload || {};
+        const { kind, teamName, pointsWon, letter, seconds } = msg.payload || {};
         if (kind === 'BANKRUPT') {
           audio.playBankrupt();
           showFullscreenFx(
@@ -473,6 +543,7 @@ export function mountTvView(root) {
             2900
           );
         } else if (kind === 'SOLVE_VICTORY') {
+          stopCountdown();
           audio.playSolveVictory();
           confetti.launch(5600);
           showFullscreenFx(
@@ -492,6 +563,24 @@ export function mountTvView(root) {
           audio.playBuyVowel();
         } else if (kind === 'TURN_CHANGE') {
           audio.playTurnChange();
+        } else if (kind === 'APPLAUSE') {
+          audio.playApplause();
+          showFullscreenFx('applause', '¡APLAUSOS!', '¡Gran jugada en familia!', '👏', 2100);
+        } else if (kind === 'DRUMROLL') {
+          audio.playDrumroll();
+          triggerSuspensePulse(2300);
+        } else if (kind === 'CONFETTI_BURST') {
+          audio.playSoftConfirm();
+          confetti.launch(4200);
+        } else if (kind === 'FANFARE') {
+          audio.playSolveVictory();
+          confetti.launch(3800);
+        } else if (kind === 'BELL_HIT') {
+          audio.playLetterHit(3);
+        } else if (kind === 'COUNTDOWN_START') {
+          startCountdown(seconds || 10);
+        } else if (kind === 'COUNTDOWN_STOP') {
+          stopCountdown();
         }
         break;
       }
@@ -504,7 +593,6 @@ export function mountTvView(root) {
     }
   });
 
-  // Render inicial inmediato + petición de estado vivo al Presentador
   renderState(currentState, { animateReveals: false });
   sync.send('REQUEST_STATE', {});
   sync.send('TV_PONG', { ready: true });
@@ -516,6 +604,7 @@ export function mountTvView(root) {
   return () => {
     clearInterval(heartbeatInterval);
     clearRevealTimers();
+    stopCountdown();
     wheel.destroy();
     confetti.destroy();
     sync.destroy();

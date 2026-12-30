@@ -248,10 +248,20 @@ export const DEFAULT_TEAM_NAMES = [
   'Equipo Cometa',
 ];
 
+export const TEAM_ACCENTS = [
+  { color: '#F5B935', icon: '☀️' },
+  { color: '#1DE9FF', icon: '⭐' },
+  { color: '#E83E8C', icon: '🌙' },
+  { color: '#7ED938', icon: '☄️' },
+];
+
 export function createTeam(index, existing = null) {
+  const preset = TEAM_ACCENTS[index % TEAM_ACCENTS.length];
   return {
     id: `team-${index + 1}`,
     name: existing?.name || DEFAULT_TEAM_NAMES[index] || `Equipo ${index + 1}`,
+    color: existing?.color || preset.color,
+    icon: existing?.icon || preset.icon,
     roundScore: existing?.roundScore ?? 0,
     totalScore: existing?.totalScore ?? 0,
     wildcards: existing?.wildcards ?? 0,
@@ -270,14 +280,14 @@ export function createInitialState(phrases, teamCount = 3) {
   const teams = Array.from({ length: clampedTeams }, (_, i) => createTeam(i));
 
   return {
-    version: 1,
+    version: 2,
     phraseIndex: 0,
     phraseId: first.id,
     category: first.category,
     phraseText: first.text,
     revealedLetters: [],
     usedLetters: [],
-    lastLetterEvent: null, // { letter, count, isVowel, pointsEarned, teamIndex, ts }
+    lastLetterEvent: null,
     teams,
     activeTeamIndex: 0,
     phase: 'READY_TO_SPIN', // READY_TO_SPIN | SPINNING | PICK_CONSONANT | ROUND_WON
@@ -286,8 +296,10 @@ export function createInitialState(phrases, teamCount = 3) {
     currentWheelValue: 0,
     activeSpin: null,
     muted: false,
+    volume: 0.76,
+    theme: 'dark', // dark | light
     statusMessage: '¡Gira la ruleta para comenzar!',
-    winnerInfo: null, // { teamName, pointsWon, phraseText }
+    winnerInfo: null,
     updatedAt: Date.now(),
   };
 }

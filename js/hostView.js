@@ -1,10 +1,14 @@
 /**
  * Vista Modo Control Remoto / Presentador (?modo=host, vista por defecto).
- * Consola compacta y ágil con frase resuelta, conteo de letras, teclado inteligente,
- * giro sincronizado, deshacer, ajuste de 2 a 4 equipos y editor de frases en localStorage.
+ * Rediseño UX/UI estilo Studio (Adobe MAX):
+ *  - 4 pestañas ordenadas sin saturación: En Vivo, Efectos, Equipos y Frases.
+ *  - Flujo guiado de 3 pasos (Girar -> Elegir letra -> Resolver o Seguir).
+ *  - Tema Oscuro / Claro sincronizado con Tablero TV.
+ *  - Mesa interactiva de Efectos y Sonidos + Cuenta regresiva de 10s + Atajos de teclado.
  */
 
 import { AudioEngine } from './audio.js';
+import { icon } from './icons.js';
 import {
   addPhrase,
   deletePhrase,
@@ -17,10 +21,12 @@ import {
 } from './phrases.js';
 import {
   CONSONANTS,
+  TEAM_ACCENTS,
   VOWELS,
   VOWEL_COST,
   WILDCARD_BONUS_VALUE,
   areAllLettersRevealed,
+  buildBoardLayout,
   cloneState,
   computeSpinPlan,
   countLetterOccurrences,
@@ -34,6 +40,8 @@ import {
 import { SyncBus } from './sync.js';
 
 const MAX_UNDO_HISTORY = 30;
+const THEME_STORAGE_KEY = 'rueda2027_theme_pref';
+const TEAM_ICON_OPTIONS = ['☀️', '⭐', '🌙', '☄️', '🔥', '💎', '🎯', '🏆'];
 const PRESET_CATEGORIES = [
   'Refrán Mexicano',
   'Cultura General',
@@ -44,156 +52,335 @@ const PRESET_CATEGORIES = [
   'Deportes',
 ];
 
+const SOUNDBOARD_PADS = [
+  { id: 'DRUMROLL', emoji: '🥁', title: 'Redoble de Tambores', desc: 'Crea suspenso con destello en el tablero antes de resolver', color: '#F5B935', glow: 'rgba(245, 185, 53, 0.28)' },
+  { id: 'APPLAUSE', emoji: '👏', title: 'Aplausos del Público', desc: 'Ovación en vivo con tarjeta de aplausos en la TV', color: '#12C2B8', glow: 'rgba(18, 194, 184, 0.26)' },
+  { id: 'COUNTDOWN_START', emoji: '⏱️', title: 'Reloj 10 Segundos', desc: 'Lanza cuenta regresiva animada con tic-tac en la TV', color: '#1DE9FF', glow: 'rgba(29, 233, 255, 0.26)' },
+  { id: 'CONFETTI_BURST', emoji: '🎉', title: 'Lluvia de Confeti', desc: 'Dispara confeti festivo en cualquier momento del juego', color: '#E83E8C', glow: 'rgba(232, 62, 140, 0.28)' },
+  { id: 'FANFARE', emoji: '🎺', title: 'Fanfarria de Show', desc: 'Celebración musical grande con confeti para momentos épicos', color: '#FF7A1A', glow: 'rgba(255, 122, 26, 0.28)' },
+  { id: 'BELL_HIT', emoji: '🔔', title: 'Campana de Acierto', desc: 'Sonido clásico brillante para confirmar una respuesta oral', color: '#7ED938', glow: 'rgba(126, 217, 56, 0.25)' },
+  { id: 'LETTER_MISS', emoji: '✖️', title: 'Chicharra de Error', desc: 'Buzzer clásico cuando alguien se equivoca al adivinar', color: '#E83E8C', glow: 'rgba(232, 62, 140, 0.22)' },
+  { id: 'WILDCARD', emoji: '★', title: 'Brillo Comodín', desc: 'Arpegio dorado con animación estelar en pantalla completa', color: '#8B3DFF', glow: 'rgba(139, 61, 255, 0.26)' },
+];
+
 export function mountHostView(root) {
   document.body.className = 'mode-host';
-  document.title = 'La Rueda de la Suerte · Control Presentador';
+  document.title = 'La Rueda de la Suerte · Estudio Presentador';
 
   const sync = new SyncBus('host');
   const localAudio = new AudioEngine();
   let phrases = loadPhrases();
 
-  // Recuperar estado guardado si existe o crear uno nuevo
+  const savedTheme = localStorage.getItem(THEME_STORAGE_KEY) || 'dark';
   const saved = sync.loadStateSnapshot();
-  let state = saved && Array.isArray(saved.teams) && saved.teams.length >= 2
-    ? { ...saved, phase: saved.phase === 'SPINNING' ? 'READY_TO_SPIN' : saved.phase, activeSpin: null }
-    : createInitialState(phrases, 3);
+  let state =
+    saved && Array.isArray(saved.teams) && saved.teams.length >= 2
+      ? {
+          ...saved,
+          teams: saved.teams.map((t, i) => createTeam(i, t)),
+          phase: saved.phase === 'SPINNING' ? 'READY_TO_SPIN' : saved.phase,
+          activeSpin: null,
+          theme: saved.theme || savedTheme,
+          volume: typeof saved.volume === 'number' ? saved.volume : 0.76,
+        }
+      : { ...createInitialState(phrases, 3), theme: savedTheme };
+
+  // Estado UI exclusivo de la consola (no ensucia el estado sincronizado)
+  let activeTab = 'live'; // live | fx | teams | phrases
+  let maskAnswer = false;
+  let phraseFilterCategory = 'Todas';
+  let phraseSearchQuery = '';
+  let editingPhraseId = null;
+  let countdownActive = false;
+  let countdownStopTimer = null;
 
   const undoStack = [];
   let activeSpinTimer = null;
   let tvLastSeenAt = 0;
   let toastTimer = null;
-  let editingPhraseId = null;
+
+  function applyTheme(theme) {
+    const next = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      // Ignorar si almacenamiento está lleno
+    }
+  }
+
+  applyTheme(state.theme);
 
   root.innerHTML = `
-    <div class="host-shell">
-      <header class="host-header">
-        <div class="host-brand">
-          <div class="brand-emblem host-logo" id="host-logo-wrap">
+    <div class="studio-shell">
+      <!-- Barra superior limpia con navegación de 4 secciones -->
+      <header class="studio-topbar">
+        <div class="studio-brand">
+          <div class="brand-emblem studio-logo" id="host-logo-wrap">
             <img src="./assets/logo-rueda.png" alt="Logo La Rueda de la Suerte" id="host-logo-img" />
             <div class="brand-emblem-fallback">RUEDA<br />2027</div>
           </div>
-          <div class="host-title-group">
+          <div class="studio-brand-copy">
             <h1>La Rueda de la Suerte</h1>
-            <div class="host-subline">
-              <span class="edition-chip">Edición Familia 2027</span>
-              <span>Control Presentador</span>
-              <span class="sync-status-pill" id="host-tv-status">
-                <span class="sync-dot"></span>
-                <span id="host-tv-status-text">Esperando Tablero TV</span>
+            <div class="studio-brand-meta">
+              <span class="studio-edition-tag">Familia 2027</span>
+              <span class="tv-conn-pill" id="host-tv-status">
+                <span class="tv-conn-dot"></span>
+                <span id="host-tv-status-text">TV sin abrir</span>
               </span>
             </div>
           </div>
         </div>
 
-        <div class="host-header-actions">
-          <button type="button" class="btn btn-tv-launch" id="btn-open-tv">
-            📺 Abrir Tablero TV
+        <nav class="studio-nav" aria-label="Secciones del estudio">
+          <button type="button" class="nav-tab is-active" data-tab="live">
+            ${icon('play', 'ui-icon ui-icon-sm')}
+            <span class="nav-label">En Vivo</span>
           </button>
-          <button type="button" class="btn btn-ghost" id="btn-toggle-mute">
-            🔊 Audio Activo
+          <button type="button" class="nav-tab" data-tab="fx">
+            ${icon('sparkles', 'ui-icon ui-icon-sm')}
+            <span class="nav-label">Efectos</span>
           </button>
-          <button type="button" class="btn btn-ghost" id="btn-open-editor">
-            📝 Editor de Frases
+          <button type="button" class="nav-tab" data-tab="teams">
+            ${icon('users', 'ui-icon ui-icon-sm')}
+            <span class="nav-label">Equipos</span>
+            <span class="nav-badge tabular" id="nav-teams-count">3</span>
           </button>
-          <button type="button" class="btn btn-danger" id="btn-reset-game" title="Reiniciar puntajes y partida">
-            ↺ Reiniciar
+          <button type="button" class="nav-tab" data-tab="phrases">
+            ${icon('book', 'ui-icon ui-icon-sm')}
+            <span class="nav-label">Frases</span>
+            <span class="nav-badge tabular" id="nav-phrases-count">15</span>
+          </button>
+        </nav>
+
+        <div class="studio-topbar-actions">
+          <a href="./?modo=tv" target="la_rueda_tv_2027" rel="opener" class="btn btn-primary-tv" id="btn-open-tv" style="text-decoration:none;" title="Abrir Tablero TV en una segunda pestaña sincronizada">
+            ${icon('tv', 'ui-icon ui-icon-sm')}
+            <span>Tablero TV</span>
+          </a>
+          <button type="button" class="btn btn-icon" id="btn-toggle-theme" title="Cambiar entre tema oscuro y claro">
+            ${icon('sun', 'ui-icon')}
+          </button>
+          <button type="button" class="btn btn-icon" id="btn-toggle-mute" title="Silenciar o activar audio">
+            ${icon('volumeOn', 'ui-icon')}
+          </button>
+          <button type="button" class="btn btn-icon" id="btn-open-help" title="Guía rápida y atajos">
+            ${icon('help', 'ui-icon')}
           </button>
         </div>
       </header>
 
-      <!-- Tarjeta de frase resuelta (solo visible para el presentador) -->
-      <section class="host-card" aria-label="Frase actual resuelta">
-        <div class="host-phrase-top">
-          <div class="host-category-pill">
-            <span id="host-category-text">CATEGORÍA</span>
-            <span>·</span>
-            <span id="host-phrase-counter">Frase 1 / 15</span>
-          </div>
-          <div class="host-round-meta">
-            <span id="host-turn-summary">Turno: Equipo Sol</span>
-            <span class="host-wheel-badge" id="host-wheel-badge">Ruleta: Listo</span>
-          </div>
-        </div>
-
-        <div class="host-solved-phrase" id="host-solved-phrase"></div>
-
-        <div class="host-status-strip">
-          <span id="host-status-message">¡Gira la ruleta para comenzar!</span>
-          <span id="host-progress-summary">0 / 0 letras reveladas</span>
-        </div>
-      </section>
-
-      <!-- Botones grandes principales -->
-      <section class="host-actions-grid" aria-label="Acciones principales">
-        <button type="button" class="btn btn-spin-hero" id="btn-spin-wheel">
-          🎡 GIRAR RULETA
-        </button>
-        <button type="button" class="btn btn-turn" id="btn-next-turn">
-          🔁 Cambiar Turno
-        </button>
-        <button type="button" class="btn btn-undo" id="btn-undo" disabled>
-          ↩ Deshacer (0)
-        </button>
-        <button type="button" class="btn btn-solve" id="btn-solve-panel">
-          🏆 Resolver Panel
-        </button>
-        <button type="button" class="btn btn-next" id="btn-next-phrase">
-          ⏭ Siguiente Frase
-        </button>
-      </section>
-
-      <!-- Teclado inteligente + Equipos -->
-      <div class="host-main-grid">
-        <section class="host-card" aria-label="Teclado de letras">
-          <div class="keyboard-block">
-            <div class="section-heading">
-              <h2>Consonantes</h2>
-              <span class="section-hint" id="host-consonant-hint">Premio actual: $100 (gira la ruleta)</span>
+      <!-- ================================================================
+           PESTAÑA 1: EN VIVO (Flujo guiado limpio sin saturación)
+           ================================================================ -->
+      <main class="studio-view" data-view="live">
+        <!-- Guía de 3 pasos en tiempo real -->
+        <section class="guided-banner" aria-label="Guía del turno actual">
+          <div class="stepper-steps" id="guided-stepper">
+            <div class="step-chip" data-step="1">
+              <span class="step-num">1</span>
+              <span>Girar Ruleta</span>
             </div>
-            <div class="keyboard-grid" id="host-consonants-grid"></div>
-          </div>
-
-          <div class="keyboard-block">
-            <div class="section-heading">
-              <h2>Comprar Vocal (-${formatCurrency(VOWEL_COST)})</h2>
-              <span class="section-hint">Resta ${formatCurrency(VOWEL_COST)} del puntaje de ronda</span>
+            <span class="step-arrow">→</span>
+            <div class="step-chip" data-step="2">
+              <span class="step-num">2</span>
+              <span>Elegir Letra</span>
             </div>
-            <div class="keyboard-grid is-vowels" id="host-vowels-grid"></div>
+            <span class="step-arrow">→</span>
+            <div class="step-chip" data-step="3">
+              <span class="step-num">3</span>
+              <span>Resolver o Seguir</span>
+            </div>
+          </div>
+          <div class="guided-coach-text">
+            <span class="guided-coach-dot"></span>
+            <span id="guided-coach-msg">Paso 1: Pulsa GIRAR RULETA para Equipo Sol</span>
           </div>
         </section>
 
-        <section class="host-card" aria-label="Equipos y puntajes">
-          <div class="section-heading">
-            <h2>Equipos y Puntajes</h2>
-            <div class="team-count-tabs" id="team-count-tabs" role="group" aria-label="Número de equipos">
-              <button type="button" class="team-count-tab" data-teams="2">2</button>
-              <button type="button" class="team-count-tab" data-teams="3">3</button>
-              <button type="button" class="team-count-tab" data-teams="4">4</button>
-            </div>
+        <div class="live-grid">
+          <!-- Columna Principal: Frase + Acciones + Teclado -->
+          <div class="live-main-col">
+            <section class="studio-card" aria-label="Frase en juego">
+              <div class="card-header-row">
+                <div class="phrase-meta-bar">
+                  <span class="category-badge" id="host-category-text">REFRÁN MEXICANO</span>
+                  <div class="progress-track-wrap">
+                    <span class="tabular" id="host-phrase-counter">Frase 1 / 15</span>
+                    <div class="progress-track"><div class="progress-fill" id="host-progress-fill" style="width:0%"></div></div>
+                    <span class="tabular" id="host-progress-summary">0 / 0</span>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-sm" id="btn-toggle-mask" title="Ocultar o mostrar la respuesta en esta pantalla">
+                  ${icon('eyeOff', 'ui-icon ui-icon-sm')}
+                  <span>Ocultar respuesta</span>
+                </button>
+              </div>
+
+              <div class="answer-stage" id="host-solved-phrase"></div>
+
+              <div class="live-action-dock">
+                <button type="button" class="btn btn-spin-studio" id="btn-spin-wheel">
+                  ${icon('wheel', 'ui-icon ui-icon-lg')}
+                  <span id="spin-btn-label">Girar Ruleta</span>
+                </button>
+                <button type="button" class="btn btn-success" id="btn-solve-panel">
+                  ${icon('trophy', 'ui-icon ui-icon-sm')}
+                  <span>Resolver</span>
+                </button>
+                <button type="button" class="btn btn-violet" id="btn-next-phrase">
+                  ${icon('skipNext', 'ui-icon ui-icon-sm')}
+                  <span>Siguiente</span>
+                </button>
+                <button type="button" class="btn" id="btn-next-turn">
+                  ${icon('repeat', 'ui-icon ui-icon-sm')}
+                  <span>Turno</span>
+                </button>
+              </div>
+
+              <div class="wheel-readout-strip">
+                <span class="wheel-prize-chip" id="host-wheel-badge">Ruleta lista para girar</span>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:0.78rem;color:var(--text-secondary);font-weight:600;" id="host-status-message"></span>
+                  <button type="button" class="btn btn-sm btn-gold-soft" id="btn-undo" disabled>
+                    ${icon('undo', 'ui-icon ui-icon-sm')}
+                    <span id="undo-label">Deshacer (0)</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Teclado táctil inteligente -->
+            <section class="studio-card" aria-label="Teclado de letras">
+              <div class="kb-section">
+                <div class="kb-header">
+                  <h2 class="kb-title">Consonantes</h2>
+                  <span class="kb-sub" id="host-consonant-hint">Valor por letra: $100</span>
+                </div>
+                <div class="kb-grid" id="host-consonants-grid"></div>
+              </div>
+
+              <div class="kb-section">
+                <div class="kb-header">
+                  <h2 class="kb-title">Comprar Vocal (-${formatCurrency(VOWEL_COST)})</h2>
+                  <span class="kb-sub" id="host-vowel-hint">Descuenta ${formatCurrency(VOWEL_COST)} de ronda</span>
+                </div>
+                <div class="kb-grid is-vowels" id="host-vowels-grid"></div>
+              </div>
+            </section>
           </div>
-          <div class="host-teams-list" id="host-teams-list"></div>
-        </section>
-      </div>
-    </div>
 
-    <div class="host-toast" id="host-toast" role="status" aria-live="polite"></div>
+          <!-- Columna Lateral: Marcador compacto + Reacciones rápidas -->
+          <aside class="live-side-col">
+            <section class="studio-card" aria-label="Marcador en vivo">
+              <div class="card-header-row" style="margin-bottom:10px;">
+                <span class="card-eyebrow">${icon('users', 'ui-icon ui-icon-sm')} Marcador en Vivo</span>
+                <button type="button" class="btn btn-sm" id="btn-goto-teams">Editar →</button>
+              </div>
+              <div class="mini-teams-list" id="live-teams-list"></div>
+            </section>
 
-    <!-- Modal Editor de Frases -->
-    <div class="modal-backdrop is-hidden" id="phrase-editor-modal" role="dialog" aria-modal="true" aria-labelledby="editor-modal-title">
-      <div class="modal-panel">
-        <div class="modal-header">
-          <h2 id="editor-modal-title">📝 Editor de Frases (localStorage)</h2>
-          <button type="button" class="btn btn-sm btn-ghost" id="btn-close-editor">✕ Cerrar</button>
+            <section class="studio-card" aria-label="Reacciones rápidas TV">
+              <div class="card-header-row" style="margin-bottom:10px;">
+                <span class="card-eyebrow">${icon('zap', 'ui-icon ui-icon-sm')} Reacciones TV</span>
+                <button type="button" class="btn btn-sm" id="btn-goto-fx">Todos →</button>
+              </div>
+              <div class="quick-fx-grid">
+                <button type="button" class="fx-pad-mini" data-fx="DRUMROLL" style="--pad-color:#F5B935">
+                  <span class="fx-pad-emoji">🥁</span><span>Redoble</span>
+                </button>
+                <button type="button" class="fx-pad-mini" data-fx="APPLAUSE" style="--pad-color:#12C2B8">
+                  <span class="fx-pad-emoji">👏</span><span>Aplausos</span>
+                </button>
+                <button type="button" class="fx-pad-mini" data-fx="COUNTDOWN_TOGGLE" id="btn-quick-timer" style="--pad-color:#1DE9FF">
+                  <span class="fx-pad-emoji">⏱️</span><span id="quick-timer-label">Reloj 10s</span>
+                </button>
+                <button type="button" class="fx-pad-mini" data-fx="CONFETTI_BURST" style="--pad-color:#E83E8C">
+                  <span class="fx-pad-emoji">🎉</span><span>Confeti</span>
+                </button>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </main>
+
+      <!-- ================================================================
+           PESTAÑA 2: EFECTOS Y SONIDO (Soundboard en vivo)
+           ================================================================ -->
+      <section class="studio-view is-hidden" data-view="fx" aria-label="Mesa de efectos y sonido">
+        <div class="studio-card volume-bar-card">
+          <div>
+            <span class="card-eyebrow">${icon('music', 'ui-icon ui-icon-sm')} Consola de Audio TV</span>
+            <p style="margin:4px 0 0;font-size:0.82rem;color:var(--text-secondary);">
+              Cada botón dispara sonido y animación instantánea en el Tablero TV sincronizado.
+            </p>
+          </div>
+          <div class="volume-slider-wrap">
+            ${icon('volumeOn', 'ui-icon')}
+            <input type="range" class="studio-range" id="input-master-volume" min="0" max="100" value="76" aria-label="Volumen maestro" />
+            <span class="tabular" id="volume-pct-label" style="font-weight:800;font-size:0.84rem;min-width:40px;">76%</span>
+            <button type="button" class="btn btn-sm" id="btn-fx-mute">Silenciar</button>
+          </div>
         </div>
 
-        <div class="modal-body">
-          <form class="phrase-form" id="phrase-form">
+        <div class="soundboard-grid" id="soundboard-grid">
+          ${SOUNDBOARD_PADS.map(
+            (pad) => `
+              <button type="button" class="sound-pad" data-fx="${pad.id}" style="--pad-color:${pad.color};--pad-glow:${pad.glow}">
+                <span class="sound-pad-icon">${pad.emoji}</span>
+                <span class="sound-pad-title">${pad.title}</span>
+                <span class="sound-pad-desc">${pad.desc}</span>
+              </button>
+            `
+          ).join('')}
+        </div>
+      </section>
+
+      <!-- ================================================================
+           PESTAÑA 3: EQUIPOS Y PUNTAJES (Edición ordenada y espaciosa)
+           ================================================================ -->
+      <section class="studio-view is-hidden" data-view="teams" aria-label="Configuración de equipos">
+        <div class="studio-card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <span class="card-eyebrow">${icon('users', 'ui-icon ui-icon-sm')} Gestión de Equipos</span>
+            <p style="margin:4px 0 0;font-size:0.82rem;color:var(--text-secondary);">
+              Elige de 2 a 4 equipos, personaliza nombres e íconos, y ajusta puntajes manualmente cuando necesites.
+            </p>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="studio-nav" id="team-count-tabs" role="group" aria-label="Cantidad de equipos">
+              <button type="button" class="nav-tab" data-teams="2" style="padding:6px 12px;">2 Equipos</button>
+              <button type="button" class="nav-tab" data-teams="3" style="padding:6px 12px;">3 Equipos</button>
+              <button type="button" class="nav-tab" data-teams="4" style="padding:6px 12px;">4 Equipos</button>
+            </div>
+            <button type="button" class="btn btn-danger-soft" id="btn-reset-game">
+              ${icon('rotateCcw', 'ui-icon ui-icon-sm')}
+              <span>Reiniciar Partida</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="teams-studio-grid" id="teams-studio-grid"></div>
+      </section>
+
+      <!-- ================================================================
+           PESTAÑA 4: BANCO DE FRASES (Estudio completo con buscador y JSON)
+           ================================================================ -->
+      <section class="studio-view is-hidden" data-view="phrases" aria-label="Banco de frases">
+        <div class="studio-card">
+          <div class="card-header-row">
+            <span class="card-eyebrow">${icon('plus', 'ui-icon ui-icon-sm')} <span id="phrase-form-heading">Agregar Nueva Frase</span></span>
+            <span style="font-size:0.78rem;font-weight:700;color:var(--text-secondary);" id="phrase-live-preview">
+              Vista previa: escribe una frase para ver cuántas filas ocupa en TV
+            </span>
+          </div>
+          <form class="phrase-studio-form" id="phrase-form">
             <input
               type="text"
-              class="field-input"
+              class="studio-input"
               id="input-phrase-category"
               list="category-suggestions"
-              placeholder="Categoría (ej. Familia)"
+              placeholder="Categoría (Familia)"
               maxlength="40"
               required
             />
@@ -202,29 +389,75 @@ export function mountHostView(root) {
             </datalist>
             <input
               type="text"
-              class="field-input"
+              class="studio-input"
               id="input-phrase-text"
               placeholder="Escribe la frase en español (máx. 68 caracteres)..."
               maxlength="68"
               required
             />
-            <button type="submit" class="btn btn-tv-launch" id="btn-save-phrase">＋ Agregar</button>
+            <div style="display:flex;gap:6px;">
+              <button type="submit" class="btn btn-primary-tv" id="btn-save-phrase">
+                ${icon('plus', 'ui-icon ui-icon-sm')}
+                <span>Agregar</span>
+              </button>
+              <button type="button" class="btn btn-sm" id="btn-cancel-edit" style="display:none;">Cancelar</button>
+            </div>
           </form>
+        </div>
 
-          <div class="modal-toolbar">
-            <span class="section-hint" id="editor-count-label">15 frases guardadas</span>
-            <div class="host-header-actions">
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-export-json">⬇ Exportar JSON</button>
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-import-json">⬆ Importar JSON</button>
+        <div class="studio-card" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="filter-strip">
+            <div class="filter-pills" id="phrase-category-filters"></div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <input type="search" class="studio-input" id="input-phrase-search" placeholder="Buscar frase..." style="width:190px;padding:7px 11px;font-size:0.8rem;" />
+              <button type="button" class="btn btn-sm" id="btn-export-json">${icon('download', 'ui-icon ui-icon-sm')} Exportar</button>
+              <button type="button" class="btn btn-sm" id="btn-import-json">${icon('upload', 'ui-icon ui-icon-sm')} Importar</button>
               <input type="file" id="input-import-file" accept=".json,application/json" style="display:none" />
-              <button type="button" class="btn btn-sm btn-danger" id="btn-restore-phrases">↺ Restaurar 15 Iniciales</button>
+              <button type="button" class="btn btn-sm btn-danger-soft" id="btn-restore-phrases">${icon('rotateCcw', 'ui-icon ui-icon-sm')} Restaurar 15</button>
             </div>
           </div>
 
-          <div class="phrase-list" id="editor-phrase-list"></div>
+          <div class="phrase-cards-list" id="editor-phrase-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Modal de Guía Rápida y Atajos -->
+    <div class="studio-modal-backdrop is-hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+      <div class="studio-modal">
+        <div class="card-header-row" style="margin:0;">
+          <h2 id="help-modal-title" style="margin:0;font-family:var(--font-display);font-weight:900;font-size:1.1rem;">
+            Guía Rápida del Presentador
+          </h2>
+          <button type="button" class="btn btn-icon" id="btn-close-help" aria-label="Cerrar guía">
+            ${icon('x', 'ui-icon')}
+          </button>
+        </div>
+
+        <div class="guide-steps-grid">
+          <div class="guide-step-card">
+            <strong>1. Abre el Tablero TV</strong>
+            <p>Pulsa <b>Tablero TV</b> arriba a la derecha, arrastra esa pestaña a tu pantalla y activa el audio ahí.</p>
+          </div>
+          <div class="guide-step-card">
+            <strong>2. Sigue la barra 1-2-3</strong>
+            <p>En <b>En Vivo</b> verás siempre iluminado el siguiente paso: Girar, elegir letra (con el número de aciertos) o Resolver.</p>
+          </div>
+          <div class="guide-step-card">
+            <strong>3. Anima la partida</strong>
+            <p>Usa <b>Reacciones TV</b> o la pestaña <b>Efectos</b> para lanzar aplausos, redobles, reloj de 10s o confeti en cualquier momento.</p>
+          </div>
+        </div>
+
+        <div class="shortcut-row">
+          <span class="kbd-pill"><kbd>Espacio</kbd> Girar ruleta</span>
+          <span class="kbd-pill"><kbd>A – Z / Ñ</kbd> Elegir letra</span>
+          <span class="kbd-pill"><kbd>Ctrl + Z</kbd> Deshacer acción</span>
         </div>
       </div>
     </div>
+
+    <div class="studio-toast" id="host-toast" role="status" aria-live="polite"></div>
   `;
 
   // Fallback logo
@@ -236,52 +469,81 @@ export function mountHostView(root) {
   const tvStatusEl = root.querySelector('#host-tv-status');
   const tvStatusTextEl = root.querySelector('#host-tv-status-text');
   const openTvBtn = root.querySelector('#btn-open-tv');
+  const themeBtn = root.querySelector('#btn-toggle-theme');
   const muteBtn = root.querySelector('#btn-toggle-mute');
-  const openEditorBtn = root.querySelector('#btn-open-editor');
-  const resetGameBtn = root.querySelector('#btn-reset-game');
+  const helpBtn = root.querySelector('#btn-open-help');
+  const helpModalEl = root.querySelector('#help-modal');
+  const closeHelpBtn = root.querySelector('#btn-close-help');
+
+  const navTeamsCountEl = root.querySelector('#nav-teams-count');
+  const navPhrasesCountEl = root.querySelector('#nav-phrases-count');
+  const guidedStepperEl = root.querySelector('#guided-stepper');
+  const guidedCoachMsgEl = root.querySelector('#guided-coach-msg');
 
   const categoryTextEl = root.querySelector('#host-category-text');
   const phraseCounterEl = root.querySelector('#host-phrase-counter');
-  const turnSummaryEl = root.querySelector('#host-turn-summary');
-  const wheelBadgeEl = root.querySelector('#host-wheel-badge');
-  const solvedPhraseEl = root.querySelector('#host-solved-phrase');
-  const statusMessageEl = root.querySelector('#host-status-message');
+  const progressFillEl = root.querySelector('#host-progress-fill');
   const progressSummaryEl = root.querySelector('#host-progress-summary');
+  const toggleMaskBtn = root.querySelector('#btn-toggle-mask');
+  const solvedPhraseEl = root.querySelector('#host-solved-phrase');
+  const wheelBadgeEl = root.querySelector('#host-wheel-badge');
+  const statusMessageEl = root.querySelector('#host-status-message');
 
   const spinBtn = root.querySelector('#btn-spin-wheel');
-  const nextTurnBtn = root.querySelector('#btn-next-turn');
-  const undoBtn = root.querySelector('#btn-undo');
+  const spinBtnLabel = root.querySelector('#spin-btn-label');
   const solveBtn = root.querySelector('#btn-solve-panel');
   const nextPhraseBtn = root.querySelector('#btn-next-phrase');
+  const nextTurnBtn = root.querySelector('#btn-next-turn');
+  const undoBtn = root.querySelector('#btn-undo');
+  const undoLabelEl = root.querySelector('#undo-label');
 
   const consonantHintEl = root.querySelector('#host-consonant-hint');
+  const vowelHintEl = root.querySelector('#host-vowel-hint');
   const consonantsGridEl = root.querySelector('#host-consonants-grid');
   const vowelsGridEl = root.querySelector('#host-vowels-grid');
-  const teamCountTabsEl = root.querySelector('#team-count-tabs');
-  const teamsListEl = root.querySelector('#host-teams-list');
-  const toastEl = root.querySelector('#host-toast');
+  const liveTeamsListEl = root.querySelector('#live-teams-list');
+  const quickTimerLabelEl = root.querySelector('#quick-timer-label');
 
-  // Editor modal refs
-  const editorModalEl = root.querySelector('#phrase-editor-modal');
-  const closeEditorBtn = root.querySelector('#btn-close-editor');
+  const volumeInputEl = root.querySelector('#input-master-volume');
+  const volumePctLabelEl = root.querySelector('#volume-pct-label');
+  const fxMuteBtn = root.querySelector('#btn-fx-mute');
+
+  const teamCountTabsEl = root.querySelector('#team-count-tabs');
+  const teamsStudioGridEl = root.querySelector('#teams-studio-grid');
+  const resetGameBtn = root.querySelector('#btn-reset-game');
+
+  const phraseFormHeadingEl = root.querySelector('#phrase-form-heading');
+  const phraseLivePreviewEl = root.querySelector('#phrase-live-preview');
   const phraseFormEl = root.querySelector('#phrase-form');
   const catInputEl = root.querySelector('#input-phrase-category');
   const textInputEl = root.querySelector('#input-phrase-text');
   const savePhraseBtn = root.querySelector('#btn-save-phrase');
-  const editorCountLabelEl = root.querySelector('#editor-count-label');
+  const cancelEditBtn = root.querySelector('#btn-cancel-edit');
+  const phraseCategoryFiltersEl = root.querySelector('#phrase-category-filters');
+  const phraseSearchEl = root.querySelector('#input-phrase-search');
   const editorPhraseListEl = root.querySelector('#editor-phrase-list');
   const exportJsonBtn = root.querySelector('#btn-export-json');
   const importJsonBtn = root.querySelector('#btn-import-json');
   const importFileInput = root.querySelector('#input-import-file');
   const restorePhrasesBtn = root.querySelector('#btn-restore-phrases');
+  const toastEl = root.querySelector('#host-toast');
 
   function showToast(message) {
     if (toastTimer) clearTimeout(toastTimer);
     toastEl.textContent = message;
     toastEl.classList.add('is-visible');
-    toastTimer = setTimeout(() => {
-      toastEl.classList.remove('is-visible');
-    }, 2600);
+    toastTimer = setTimeout(() => toastEl.classList.remove('is-visible'), 2500);
+  }
+
+  function switchTab(tabName) {
+    activeTab = tabName;
+    root.querySelectorAll('.studio-nav .nav-tab[data-tab]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.tab === tabName);
+    });
+    root.querySelectorAll('.studio-view[data-view]').forEach((sec) => {
+      sec.classList.toggle('is-hidden', sec.dataset.view !== tabName);
+    });
+    render();
   }
 
   function pushUndo() {
@@ -289,9 +551,7 @@ export function mountHostView(root) {
     snap.phase = snap.phase === 'SPINNING' ? 'READY_TO_SPIN' : snap.phase;
     snap.activeSpin = null;
     undoStack.push(snap);
-    if (undoStack.length > MAX_UNDO_HISTORY) {
-      undoStack.shift();
-    }
+    if (undoStack.length > MAX_UNDO_HISTORY) undoStack.shift();
   }
 
   function cancelActiveSpinTimer() {
@@ -322,13 +582,13 @@ export function mountHostView(root) {
   }
 
   // =========================================================================
-  // Acciones principales del Presentador
+  // Lógica de Juego y Efectos Sincronizados
   // =========================================================================
 
   function handleSpinWheel() {
     if (state.phase === 'SPINNING') return;
     if (state.phase === 'ROUND_WON') {
-      showToast('El panel ya está resuelto. Pasa a la siguiente frase.');
+      showToast('El panel ya está resuelto. Pulsa "Siguiente" para otra frase.');
       return;
     }
 
@@ -340,9 +600,8 @@ export function mountHostView(root) {
     state.activeSpin = plan;
     state.currentSegment = null;
     state.lastLetterEvent = null;
-    state.statusMessage = `🎡 ${activeTeam.name} está girando la ruleta...`;
+    state.statusMessage = `${activeTeam.name} está girando la ruleta...`;
 
-    // Guardar y transmitir el plan exacto ANTES de animar
     sync.saveStateSnapshot(state);
     sync.send('STATE_SYNC', { state, animateReveals: false });
     sync.send('SPIN_START', { plan });
@@ -360,32 +619,34 @@ export function mountHostView(root) {
       if (seg.type === 'bankrupt') {
         team.roundScore = 0;
         const lostTeamName = team.name;
-        advanceTurn(`💥 ¡QUIEBRA! ${lostTeamName} pierde la ronda · Turno de ${state.teams[(state.activeTeamIndex + 1) % state.teams.length].name}`);
+        const nextName = state.teams[(state.activeTeamIndex + 1) % state.teams.length].name;
+        advanceTurn(`💥 ¡QUIEBRA! ${lostTeamName} pierde la ronda · Turno de ${nextName}`);
         state.currentSegment = seg;
         commitAndBroadcast();
         sync.send('FX_TRIGGER', { kind: 'BANKRUPT', teamName: lostTeamName });
-        showToast(`¡QUIEBRA para ${lostTeamName}!`);
+        showToast(`💥 ¡QUIEBRA para ${lostTeamName}!`);
       } else if (seg.type === 'lose_turn') {
         const lostTeamName = team.name;
-        advanceTurn(`⏳ PIERDE TURNO · Turno de ${state.teams[(state.activeTeamIndex + 1) % state.teams.length].name}`);
+        const nextName = state.teams[(state.activeTeamIndex + 1) % state.teams.length].name;
+        advanceTurn(`⏳ PIERDE TURNO · Turno de ${nextName}`);
         state.currentSegment = seg;
         commitAndBroadcast();
         sync.send('FX_TRIGGER', { kind: 'LOSE_TURN', teamName: lostTeamName });
-        showToast(`${lostTeamName} pierde el turno.`);
+        showToast(`⏳ ${lostTeamName} pierde el turno`);
       } else if (seg.type === 'wildcard') {
         team.wildcards = (team.wildcards || 0) + 1;
         state.currentWheelValue = WILDCARD_BONUS_VALUE;
         state.phase = 'PICK_CONSONANT';
-        state.statusMessage = `★ ¡COMODÍN para ${team.name}! Juega por ${formatCurrency(WILDCARD_BONUS_VALUE)}`;
+        state.statusMessage = `★ ¡COMODÍN para ${team.name}! Elige consonante por ${formatCurrency(WILDCARD_BONUS_VALUE)}`;
         commitAndBroadcast();
         sync.send('FX_TRIGGER', { kind: 'WILDCARD', teamName: team.name });
         showToast(`★ ¡${team.name} obtuvo un COMODÍN!`);
       } else {
         state.currentWheelValue = seg.value;
         state.phase = 'PICK_CONSONANT';
-        state.statusMessage = `${team.name} juega por ${formatCurrency(seg.value)} · Elige una consonante`;
+        state.statusMessage = `Salió ${formatCurrency(seg.value)} · Elige una consonante`;
         commitAndBroadcast();
-        showToast(`Ruleta cayó en ${formatCurrency(seg.value)}`);
+        showToast(`🎡 Ruleta cayó en ${formatCurrency(seg.value)}`);
       }
     }, plan.durationMs + 140);
   }
@@ -393,7 +654,7 @@ export function mountHostView(root) {
   function handlePickLetter(letter, asVowel) {
     if (state.phase === 'SPINNING') return;
     if (state.phase === 'ROUND_WON') {
-      showToast('El panel ya está resuelto.');
+      showToast('El panel ya fue resuelto.');
       return;
     }
 
@@ -401,10 +662,8 @@ export function mountHostView(root) {
     if (state.usedLetters.includes(base)) return;
 
     const team = getActiveTeam();
-
-    // Validación de compra de vocal
     if (asVowel && team.roundScore < VOWEL_COST) {
-      showToast(`${team.name} necesita al menos ${formatCurrency(VOWEL_COST)} en ronda para comprar vocal.`);
+      showToast(`${team.name} necesita ${formatCurrency(VOWEL_COST)} en ronda para comprar vocal.`);
       return;
     }
 
@@ -443,7 +702,6 @@ export function mountHostView(root) {
       };
       state.phase = 'READY_TO_SPIN';
 
-      // ¿Se revelaron todas las letras del panel?
       if (areAllLettersRevealed(state.phraseText, state.revealedLetters)) {
         completeRoundWin(team);
         return;
@@ -467,12 +725,9 @@ export function mountHostView(root) {
   }
 
   function completeRoundWin(team) {
-    // Revelar todas las letras únicas de la frase
     const allLetters = new Set(state.revealedLetters);
     for (const ch of state.phraseText) {
-      if (isSpanishLetter(ch)) {
-        allLetters.add(normalizeSpanishLetter(ch));
-      }
+      if (isSpanishLetter(ch)) allLetters.add(normalizeSpanishLetter(ch));
     }
     state.revealedLetters = Array.from(allLetters);
     const wonPoints = team.roundScore;
@@ -483,7 +738,7 @@ export function mountHostView(root) {
       pointsWon: wonPoints,
       phraseText: state.phraseText,
     };
-    state.statusMessage = `🏆 ¡${team.name} resolvió el panel y acumula ${formatCurrency(wonPoints)}!`;
+    state.statusMessage = `🏆 ¡${team.name} resolvió el panel y suma ${formatCurrency(wonPoints)}!`;
     commitAndBroadcast({ animateReveals: true });
     sync.send('FX_TRIGGER', {
       kind: 'SOLVE_VICTORY',
@@ -494,16 +749,12 @@ export function mountHostView(root) {
   }
 
   function handleSolvePanel() {
-    if (state.phase === 'SPINNING') return;
-    if (state.phase === 'ROUND_WON') {
-      showToast('Este panel ya fue resuelto.');
-      return;
-    }
+    if (state.phase === 'SPINNING' || state.phase === 'ROUND_WON') return;
     pushUndo();
     completeRoundWin(getActiveTeam());
   }
 
-  function loadPhraseByIndex(index, { pushToUndo = true } = {}) {
+  function loadPhraseByIndex(index, { pushToUndo = true, goLive = false } = {}) {
     if (!phrases.length) return;
     cancelActiveSpinTimer();
     if (pushToUndo) pushUndo();
@@ -529,11 +780,8 @@ export function mountHostView(root) {
     state.statusMessage = `Nueva frase: ${item.category} · Turno de ${getActiveTeam().name}`;
 
     commitAndBroadcast({ animateReveals: false });
-    showToast(`Frase #${safeIdx + 1} cargada en Tablero TV`);
-  }
-
-  function handleNextPhrase() {
-    loadPhraseByIndex(state.phraseIndex + 1, { pushToUndo: true });
+    if (goLive) switchTab('live');
+    showToast(`Frase #${safeIdx + 1} cargada en TV`);
   }
 
   function handleManualTurnChange(targetIndex = null) {
@@ -541,7 +789,7 @@ export function mountHostView(root) {
     pushUndo();
     if (typeof targetIndex === 'number') {
       state.activeTeamIndex = targetIndex;
-      state.phase = state.phase === 'ROUND_WON' ? 'ROUND_WON' : 'READY_TO_SPIN';
+      if (state.phase !== 'ROUND_WON') state.phase = 'READY_TO_SPIN';
       state.currentSegment = null;
       state.currentWheelValue = 0;
       state.statusMessage = `Turno asignado a ${getActiveTeam().name}`;
@@ -555,24 +803,89 @@ export function mountHostView(root) {
   function handleUndo() {
     if (undoStack.length === 0) return;
     cancelActiveSpinTimer();
-    const prev = undoStack.pop();
-    state = prev;
+    state = undoStack.pop();
+    applyTheme(state.theme || 'dark');
     sync.send('SPIN_CANCEL', { wheelAngle: state.wheelAngle || 0 });
     commitAndBroadcast({ animateReveals: false });
     showToast('↩ Última acción deshecha');
+  }
+
+  function handleTriggerFx(fxId) {
+    if (fxId === 'COUNTDOWN_TOGGLE' || fxId === 'COUNTDOWN_START') {
+      if (countdownActive && fxId === 'COUNTDOWN_TOGGLE') {
+        countdownActive = false;
+        if (countdownStopTimer) clearTimeout(countdownStopTimer);
+        sync.send('FX_TRIGGER', { kind: 'COUNTDOWN_STOP' });
+        showToast('⏱️ Reloj detenido');
+        render();
+        return;
+      }
+      countdownActive = true;
+      if (countdownStopTimer) clearTimeout(countdownStopTimer);
+      sync.send('FX_TRIGGER', { kind: 'COUNTDOWN_START', seconds: 10 });
+      showToast('⏱️ Cuenta regresiva de 10s en TV');
+      countdownStopTimer = setTimeout(() => {
+        countdownActive = false;
+        render();
+      }, 11200);
+      render();
+      return;
+    }
+
+    sync.send('FX_TRIGGER', {
+      kind: fxId,
+      teamName: getActiveTeam().name,
+    });
+
+    const labels = {
+      DRUMROLL: '🥁 Redoble de tambores en TV',
+      APPLAUSE: '👏 Aplausos enviados a TV',
+      CONFETTI_BURST: '🎉 Lluvia de confeti en TV',
+      FANFARE: '🎺 Fanfarria enviada a TV',
+      BELL_HIT: '🔔 Campana de acierto',
+      LETTER_MISS: '✖️ Chicharra enviada a TV',
+      WILDCARD: '★ Brillo de Comodín en TV',
+    };
+    showToast(labels[fxId] || 'Efecto enviado a TV');
+  }
+
+  function handleToggleTheme() {
+    state.theme = state.theme === 'light' ? 'dark' : 'light';
+    applyTheme(state.theme);
+    sync.saveStateSnapshot(state);
+    sync.send('THEME_CHANGE', { theme: state.theme });
+    sync.send('STATE_SYNC', { state, animateReveals: false });
+    render();
+    showToast(state.theme === 'light' ? '☀️ Tema Claro activado en ambos modos' : '🌙 Tema Oscuro activado en ambos modos');
+  }
+
+  function handleToggleMute() {
+    state.muted = !state.muted;
+    localAudio.setMuted(state.muted);
+    sync.saveStateSnapshot(state);
+    sync.send('AUDIO_MUTE', { muted: state.muted });
+    sync.send('STATE_SYNC', { state, animateReveals: false });
+    render();
+    showToast(state.muted ? '🔇 Audio silenciado en TV' : '🔊 Audio activo en TV');
+  }
+
+  function handleSetVolume(volPercent) {
+    const vol = Math.max(0, Math.min(1, Number(volPercent) / 100));
+    state.volume = vol;
+    localAudio.setVolume(vol);
+    volumePctLabelEl.textContent = `${Math.round(vol * 100)}%`;
+    sync.saveStateSnapshot(state);
+    sync.send('AUDIO_VOLUME', { volume: vol });
   }
 
   function handleSetTeamCount(count) {
     const targetCount = Math.max(2, Math.min(4, count));
     if (state.teams.length === targetCount) return;
     pushUndo();
-    const nextTeams = Array.from({ length: targetCount }, (_, i) =>
+    state.teams = Array.from({ length: targetCount }, (_, i) =>
       createTeam(i, state.teams[i] || null)
     );
-    state.teams = nextTeams;
-    if (state.activeTeamIndex >= targetCount) {
-      state.activeTeamIndex = 0;
-    }
+    if (state.activeTeamIndex >= targetCount) state.activeTeamIndex = 0;
     commitAndBroadcast({ animateReveals: false });
   }
 
@@ -598,29 +911,22 @@ export function mountHostView(root) {
     showToast(`★ ${team.name} activó su Comodín`);
   }
 
-  function handleToggleMute() {
-    state.muted = !state.muted;
-    localAudio.setMuted(state.muted);
-    sync.saveStateSnapshot(state);
-    sync.send('AUDIO_MUTE', { muted: state.muted });
-    sync.send('STATE_SYNC', { state, animateReveals: false });
-    render();
-    showToast(state.muted ? '🔇 Audio silenciado en Tablero TV' : '🔊 Audio activado');
-  }
-
   function handleResetGame() {
-    if (!window.confirm('¿Reiniciar todos los puntajes y comenzar una nueva partida desde la frase 1?')) {
-      return;
-    }
+    if (!window.confirm('¿Reiniciar todos los puntajes y comenzar desde la frase 1?')) return;
     cancelActiveSpinTimer();
     pushUndo();
-    const teamCount = state.teams.length;
-    const preservedNames = state.teams.map((t) => t.name);
-    const muted = state.muted;
-    state = createInitialState(phrases, teamCount);
+    const prevTeams = state.teams.map((t) => ({ name: t.name, icon: t.icon, color: t.color }));
+    const { muted, theme, volume } = state;
+    state = createInitialState(phrases, prevTeams.length);
     state.muted = muted;
+    state.theme = theme;
+    state.volume = volume;
     state.teams.forEach((t, i) => {
-      if (preservedNames[i]) t.name = preservedNames[i];
+      if (prevTeams[i]) {
+        t.name = prevTeams[i].name;
+        t.icon = prevTeams[i].icon;
+        t.color = prevTeams[i].color;
+      }
     });
     sync.send('SPIN_CANCEL', { wheelAngle: 0 });
     commitAndBroadcast({ animateReveals: false });
@@ -628,34 +934,71 @@ export function mountHostView(root) {
   }
 
   // =========================================================================
-  // Renderizado de la Consola Presentador
+  // Renderizado Limpio por Secciones
   // =========================================================================
+
+  function renderGuidedBanner() {
+    const team = getActiveTeam();
+    let currentStep = 1;
+    let coach = `Paso 1: Pulsa GIRAR RULETA para ${team.name}`;
+
+    if (state.phase === 'SPINNING') {
+      currentStep = 1;
+      coach = `Girando la ruleta para ${team.name}... espera el resultado`;
+    } else if (state.phase === 'PICK_CONSONANT') {
+      currentStep = 2;
+      coach = `Paso 2: Salió ${formatCurrency(state.currentWheelValue)} — Toca una consonante del teclado`;
+    } else if (state.phase === 'ROUND_WON') {
+      currentStep = 3;
+      coach = `¡Panel resuelto por ${team.name}! Pulsa "Siguiente" para la próxima frase`;
+    } else if (state.revealedLetters.length > 0) {
+      currentStep = 3;
+      coach = `Turno de ${team.name}: puedes volver a girar, comprar vocal o pulsar Resolver`;
+    }
+
+    guidedStepperEl.querySelectorAll('.step-chip').forEach((chip) => {
+      const s = Number(chip.dataset.step);
+      chip.classList.toggle('is-current', s === currentStep);
+      chip.classList.toggle('is-done', s < currentStep);
+    });
+    guidedCoachMsgEl.textContent = coach;
+    spinBtn.classList.toggle(
+      'is-recommended',
+      state.phase === 'READY_TO_SPIN' && state.revealedLetters.length === 0
+    );
+  }
 
   function renderSolvedPhrase() {
     const revealedSet = new Set(state.revealedLetters || []);
     const words = String(state.phraseText || '').trim().split(/\s+/).filter(Boolean);
+    let totalLetters = 0;
+    let revealedCount = 0;
 
-    let totalLetterCells = 0;
-    let revealedLetterCells = 0;
-
+    solvedPhraseEl.classList.toggle('is-masked', maskAnswer);
     solvedPhraseEl.innerHTML = words
       .map((word) => {
-        const charsHtml = Array.from(word)
+        const chars = Array.from(word)
           .map((ch) => {
             if (!isSpanishLetter(ch)) {
-              return `<span class="host-phrase-char is-punct">${escapeHtml(ch)}</span>`;
+              return `<span class="answer-tile is-punct">${escapeHtml(ch)}</span>`;
             }
-            totalLetterCells += 1;
-            const isRev = revealedSet.has(normalizeSpanishLetter(ch));
-            if (isRev) revealedLetterCells += 1;
-            return `<span class="host-phrase-char ${isRev ? 'is-revealed' : ''}">${escapeHtml(ch)}</span>`;
+            totalLetters += 1;
+            const rev = revealedSet.has(normalizeSpanishLetter(ch));
+            if (rev) revealedCount += 1;
+            return `<span class="answer-tile ${rev ? 'is-revealed' : ''}">${escapeHtml(ch)}</span>`;
           })
           .join('');
-        return `<span class="host-phrase-word">${charsHtml}</span>`;
+        return `<span class="answer-word">${chars}</span>`;
       })
       .join('');
 
-    progressSummaryEl.textContent = `${revealedLetterCells} / ${totalLetterCells} letras reveladas`;
+    const pct = totalLetters > 0 ? Math.round((revealedCount / totalLetters) * 100) : 0;
+    progressFillEl.style.width = `${pct}%`;
+    progressSummaryEl.textContent = `${revealedCount}/${totalLetters}`;
+
+    toggleMaskBtn.innerHTML = maskAnswer
+      ? `${icon('eye', 'ui-icon ui-icon-sm')} <span>Ver respuesta</span>`
+      : `${icon('eyeOff', 'ui-icon ui-icon-sm')} <span>Ocultar respuesta</span>`;
   }
 
   function renderKeyboard() {
@@ -664,116 +1007,82 @@ export function mountHostView(root) {
     const activeTeam = getActiveTeam();
     const isBusy = state.phase === 'SPINNING' || state.phase === 'ROUND_WON';
 
-    const effectiveConsonantVal = state.currentWheelValue > 0 ? state.currentWheelValue : 100;
     consonantHintEl.textContent =
       state.currentWheelValue > 0
-        ? `Premio activo de ruleta: ${formatCurrency(state.currentWheelValue)} por letra`
-        : `Sin giro activo (valor base ${formatCurrency(effectiveConsonantVal)} si eliges directo)`;
+        ? `Premio activo: ${formatCurrency(state.currentWheelValue)} por letra`
+        : 'Premio base $100 (gira la ruleta para premio mayor)';
 
     consonantsGridEl.innerHTML = CONSONANTS.map((letter) => {
       const count = counts[letter] || 0;
       const isUsed = usedSet.has(letter);
+      const showCount = !maskAnswer;
       const cls = [
-        'key-btn',
-        count > 0 ? 'has-matches' : '',
-        isUsed ? (count > 0 ? 'is-used-hit' : 'is-used-miss') : '',
+        'key-cap',
+        showCount && count > 0 ? 'has-hit' : '',
+        isUsed ? (count > 0 ? 'used-hit' : 'used-miss') : '',
       ]
         .filter(Boolean)
         .join(' ');
       return `
-        <button
-          type="button"
-          class="${cls}"
-          data-letter="${letter}"
-          data-vowel="false"
-          ${isUsed || isBusy ? 'disabled' : ''}
-          title="${letter}: ${count} aparición(es)"
-        >
-          <span class="key-letter">${letter}</span>
-          <span class="key-count">${count > 0 ? `×${count}` : '0'}</span>
+        <button type="button" class="${cls}" data-letter="${letter}" data-vowel="false" ${isUsed || isBusy ? 'disabled' : ''}>
+          <span class="key-char">${letter}</span>
+          ${showCount ? `<span class="key-pill tabular">${count}</span>` : ''}
         </button>
       `;
     }).join('');
 
-    const canAffordVowel = activeTeam.roundScore >= VOWEL_COST;
+    const canAfford = activeTeam.roundScore >= VOWEL_COST;
+    vowelHintEl.className = `kb-sub ${canAfford ? 'is-ok' : 'is-warn'}`;
+    vowelHintEl.textContent = canAfford
+      ? `${activeTeam.name} tiene saldo suficiente (${formatCurrency(activeTeam.roundScore)}) ✓`
+      : `${activeTeam.name} necesita ${formatCurrency(VOWEL_COST)} en ronda`;
+
     vowelsGridEl.innerHTML = VOWELS.map((letter) => {
       const count = counts[letter] || 0;
       const isUsed = usedSet.has(letter);
+      const showCount = !maskAnswer;
       const cls = [
-        'key-btn is-vowel',
-        count > 0 ? 'has-matches' : '',
-        isUsed ? (count > 0 ? 'is-used-hit' : 'is-used-miss') : '',
+        'key-cap is-vowel',
+        showCount && count > 0 ? 'has-hit' : '',
+        isUsed ? (count > 0 ? 'used-hit' : 'used-miss') : '',
       ]
         .filter(Boolean)
         .join(' ');
       return `
-        <button
-          type="button"
-          class="${cls}"
-          data-letter="${letter}"
-          data-vowel="true"
-          ${isUsed || isBusy ? 'disabled' : ''}
-          title="Comprar ${letter} (-${formatCurrency(VOWEL_COST)}): ${count} aparición(es)${!canAffordVowel ? ' · Saldo insuficiente' : ''}"
-        >
-          <span class="key-letter">${letter}</span>
-          <span class="key-count">${count > 0 ? `×${count}` : '0'}</span>
+        <button type="button" class="${cls}" data-letter="${letter}" data-vowel="true" ${isUsed || isBusy ? 'disabled' : ''}>
+          <span class="key-char">${letter}</span>
+          ${showCount ? `<span class="key-pill tabular">${count}</span>` : ''}
         </button>
       `;
     }).join('');
   }
 
-  function renderTeams() {
-    Array.from(teamCountTabsEl.querySelectorAll('.team-count-tab')).forEach((btn) => {
-      btn.classList.toggle('is-selected', Number(btn.dataset.teams) === state.teams.length);
-    });
-
-    teamsListEl.innerHTML = state.teams
+  function renderLiveMiniScoreboard() {
+    liveTeamsListEl.innerHTML = state.teams
       .map((team, idx) => {
         const isActive = idx === state.activeTeamIndex;
+        const accent = team.color || TEAM_ACCENTS[idx % TEAM_ACCENTS.length].color;
         return `
-          <div class="host-team-item ${isActive ? 'is-active' : ''}" data-team-idx="${idx}">
-            <div class="host-team-row">
-              <input
-                type="text"
-                class="host-team-name-input"
-                data-team-name-idx="${idx}"
-                value="${escapeHtml(team.name)}"
-                maxlength="24"
-                aria-label="Nombre del equipo ${idx + 1}"
-              />
-              <button
-                type="button"
-                class="btn btn-sm ${isActive ? 'btn-spin-hero' : 'btn-ghost'}"
-                data-set-turn="${idx}"
-              >
-                ${isActive ? '▶ En Turno' : 'Dar Turno'}
-              </button>
+          <div class="mini-team-card ${isActive ? 'is-active' : ''}" style="--team-accent:${accent}" data-live-turn="${idx}" role="button" tabindex="0">
+            <div class="mini-team-left">
+              <span class="team-avatar">${team.icon || '⭐'}</span>
+              <div style="min-width:0;">
+                <div class="mini-team-name">${escapeHtml(team.name)}</div>
+                <div class="mini-team-sub">
+                  ${isActive ? '<span class="turn-dot-pill">En turno</span>' : '<span>Toca para dar turno</span>'}
+                  ${team.wildcards > 0 ? `<button type="button" class="btn btn-sm btn-gold-soft" data-use-wc="${idx}" style="padding:1px 6px;font-size:0.66rem;">★ ×${team.wildcards}</button>` : ''}
+                </div>
+              </div>
             </div>
-
-            <div class="host-team-scores-line">
-              <span class="score-pill">Ronda: <strong>${formatCurrency(team.roundScore)}</strong></span>
-              <span class="score-pill is-total">Total: <strong>${formatCurrency(team.totalScore)}</strong></span>
-              ${
-                team.wildcards > 0
-                  ? `<button type="button" class="btn btn-sm btn-undo" data-use-wildcard="${idx}">★ Usar Comodín (${team.wildcards})</button>`
-                  : ''
-              }
-            </div>
-
-            <div class="score-adjust-row">
-              <span class="adjust-label">Ronda:</span>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:roundScore:-500">-500</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:roundScore:-100">-100</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:roundScore:100">+100</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:roundScore:500">+500</button>
-            </div>
-
-            <div class="score-adjust-row">
-              <span class="adjust-label">Total:</span>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:totalScore:-500">-500</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:totalScore:-100">-100</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:totalScore:100">+100</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-adj="${idx}:totalScore:500">+500</button>
+            <div class="mini-team-scores">
+              <div>
+                <span class="mini-score-lbl">Ronda</span>
+                <span class="mini-score-round tabular">${formatCurrency(team.roundScore)}</span>
+              </div>
+              <div>
+                <span class="mini-score-lbl">Total</span>
+                <span class="mini-score-total tabular">${formatCurrency(team.totalScore)}</span>
+              </div>
             </div>
           </div>
         `;
@@ -781,20 +1090,107 @@ export function mountHostView(root) {
       .join('');
   }
 
-  function renderEditorList() {
-    editorCountLabelEl.textContent = `${phrases.length} frases guardadas en este navegador`;
-    editorPhraseListEl.innerHTML = phrases
-      .map((item, idx) => {
+  function renderTeamsStudio() {
+    teamCountTabsEl.querySelectorAll('button[data-teams]').forEach((btn) => {
+      btn.classList.toggle('is-active', Number(btn.dataset.teams) === state.teams.length);
+    });
+
+    teamsStudioGridEl.innerHTML = state.teams
+      .map((team, idx) => {
+        const isActive = idx === state.activeTeamIndex;
+        const accent = team.color || TEAM_ACCENTS[idx % TEAM_ACCENTS.length].color;
+        return `
+          <article class="team-studio-card ${isActive ? 'is-active' : ''}" style="--team-accent:${accent}">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button type="button" class="team-avatar" data-cycle-icon="${idx}" title="Cambiar ícono del equipo" style="border:1px solid var(--border-subtle);cursor:pointer;">
+                ${team.icon || '⭐'}
+              </button>
+              <input type="text" class="studio-input" data-team-name="${idx}" value="${escapeHtml(team.name)}" maxlength="24" aria-label="Nombre equipo ${idx + 1}" />
+              <button type="button" class="btn btn-sm ${isActive ? 'btn-primary-tv' : ''}" data-set-turn="${idx}">
+                ${isActive ? 'En Turno' : 'Dar Turno'}
+              </button>
+            </div>
+
+            <div class="score-stepper-box">
+              <div class="score-stepper-top">
+                <span class="mini-score-lbl">Puntaje de Ronda</span>
+                <span class="score-stepper-val tabular" style="color:var(--accent-primary);">${formatCurrency(team.roundScore)}</span>
+              </div>
+              <div class="score-stepper-btns">
+                <button type="button" class="btn btn-sm" data-adj="${idx}:roundScore:-500">-500</button>
+                <button type="button" class="btn btn-sm" data-adj="${idx}:roundScore:-100">-100</button>
+                <button type="button" class="btn btn-sm" data-adj="${idx}:roundScore:100">+100</button>
+                <button type="button" class="btn btn-sm" data-adj="${idx}:roundScore:500">+500</button>
+              </div>
+            </div>
+
+            <div class="score-stepper-box">
+              <div class="score-stepper-top">
+                <span class="mini-score-lbl">Acumulado Total</span>
+                <span class="score-stepper-val tabular">${formatCurrency(team.totalScore)}</span>
+              </div>
+              <div class="score-stepper-btns">
+                <button type="button" class="btn btn-sm" data-adj="${idx}:totalScore:-500">-500</button>
+                <button type="button" class="btn btn-sm" data-adj="${idx}:totalScore:-100">-100</button>
+                <button type="button" class="btn btn-sm" data-adj="${idx}:totalScore:100">+100</button>
+                <button type="button" class="btn btn-sm" data-adj="${idx}:totalScore:500">+500</button>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span style="font-size:0.8rem;font-weight:700;color:var(--accent-gold-ink);">★ Comodines: ${team.wildcards || 0}</span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn btn-sm" data-adj="${idx}:wildcards:1">+1 Comodín</button>
+                <button type="button" class="btn btn-sm btn-gold-soft" data-use-wc="${idx}" ${team.wildcards > 0 ? '' : 'disabled'}>Usar</button>
+              </div>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  function renderPhrasesStudio() {
+    const categories = ['Todas', ...Array.from(new Set(phrases.map((p) => p.category)))];
+    if (!categories.includes(phraseFilterCategory)) phraseFilterCategory = 'Todas';
+
+    phraseCategoryFiltersEl.innerHTML = categories
+      .map(
+        (cat) => `
+          <button type="button" class="filter-pill ${cat === phraseFilterCategory ? 'is-active' : ''}" data-cat-filter="${escapeHtml(cat)}">
+            ${escapeHtml(cat)}
+          </button>
+        `
+      )
+      .join('');
+
+    const q = phraseSearchQuery.trim().toLowerCase();
+    const visible = phrases
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => {
+        if (phraseFilterCategory !== 'Todas' && item.category !== phraseFilterCategory) return false;
+        if (q && !item.text.toLowerCase().includes(q) && !item.category.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+    if (visible.length === 0) {
+      editorPhraseListEl.innerHTML =
+        '<p style="margin:12px 0;text-align:center;color:var(--text-secondary);font-size:0.85rem;">No hay frases que coincidan con tu búsqueda.</p>';
+      return;
+    }
+
+    editorPhraseListEl.innerHTML = visible
+      .map(({ item, idx }) => {
         const isCurrent = item.id === state.phraseId;
         return `
-          <div class="phrase-row ${isCurrent ? 'is-current' : ''}">
-            <span class="phrase-num">#${idx + 1}</span>
-            <span class="phrase-cat-tag">${escapeHtml(item.category)}</span>
-            <span class="phrase-text-val">${escapeHtml(item.text)}</span>
-            <div class="phrase-row-actions">
-              <button type="button" class="btn btn-sm btn-tv-launch" data-load-phrase="${idx}">Cargar</button>
-              <button type="button" class="btn btn-sm btn-ghost" data-edit-phrase="${item.id}">Editar</button>
-              <button type="button" class="btn btn-sm btn-danger" data-delete-phrase="${item.id}" ${phrases.length <= 1 ? 'disabled' : ''}>Borrar</button>
+          <div class="phrase-studio-item ${isCurrent ? 'is-current' : ''}">
+            <span class="phrase-num-badge tabular">#${idx + 1}</span>
+            <span class="phrase-cat-chip">${escapeHtml(item.category)}</span>
+            <span class="phrase-body-txt">${escapeHtml(item.text)}</span>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-primary-tv" data-load-phrase="${idx}">Jugar</button>
+              <button type="button" class="btn btn-sm" data-edit-phrase="${item.id}" title="Editar">${icon('edit', 'ui-icon ui-icon-sm')}</button>
+              <button type="button" class="btn btn-sm btn-danger-soft" data-delete-phrase="${item.id}" ${phrases.length <= 1 ? 'disabled' : ''} title="Borrar">${icon('trash', 'ui-icon ui-icon-sm')}</button>
             </div>
           </div>
         `;
@@ -805,60 +1201,89 @@ export function mountHostView(root) {
   function updateTvConnectionBadge() {
     const connected = Date.now() - tvLastSeenAt < 8000;
     tvStatusEl.classList.toggle('is-online', connected);
-    tvStatusTextEl.textContent = connected ? 'Tablero TV conectado' : 'Esperando Tablero TV';
+    tvStatusTextEl.textContent = connected ? 'TV conectada' : 'TV sin abrir';
   }
 
   function render() {
-    const activeTeam = getActiveTeam();
+    navTeamsCountEl.textContent = String(state.teams.length);
+    navPhrasesCountEl.textContent = String(phrases.length);
+
+    themeBtn.innerHTML = state.theme === 'light' ? icon('moon') : icon('sun');
+    themeBtn.title = state.theme === 'light' ? 'Cambiar a tema oscuro' : 'Cambiar a tema claro';
+    muteBtn.innerHTML = state.muted ? icon('volumeOff') : icon('volumeOn');
+    fxMuteBtn.textContent = state.muted ? 'Activar Audio' : 'Silenciar';
+
+    const volPct = Math.round((typeof state.volume === 'number' ? state.volume : 0.76) * 100);
+    volumeInputEl.value = String(volPct);
+    volumePctLabelEl.textContent = `${volPct}%`;
+    quickTimerLabelEl.textContent = countdownActive ? 'Detener 10s' : 'Reloj 10s';
+
     categoryTextEl.textContent = state.category || 'GENERAL';
     phraseCounterEl.textContent = `Frase ${Math.min(state.phraseIndex + 1, phrases.length)} / ${phrases.length}`;
-    turnSummaryEl.textContent = `Turno: ${activeTeam.name}`;
+    statusMessageEl.textContent = state.statusMessage || '';
 
     if (state.phase === 'SPINNING') {
-      wheelBadgeEl.textContent = 'Ruleta: Girando...';
+      wheelBadgeEl.textContent = '🎡 Girando ruleta...';
     } else if (state.currentSegment) {
       wheelBadgeEl.textContent = `Ruleta: ${state.currentSegment.label}`;
     } else {
-      wheelBadgeEl.textContent = 'Ruleta: Listo';
+      wheelBadgeEl.textContent = 'Ruleta lista para girar';
     }
 
-    statusMessageEl.textContent = state.statusMessage || '';
-    muteBtn.textContent = state.muted ? '🔇 Silenciado' : '🔊 Audio Activo';
-
     spinBtn.disabled = state.phase === 'SPINNING' || state.phase === 'ROUND_WON';
-    spinBtn.textContent = state.phase === 'SPINNING' ? '🎡 GIRANDO...' : '🎡 GIRAR RULETA';
-    nextTurnBtn.disabled = state.phase === 'SPINNING';
+    spinBtnLabel.textContent = state.phase === 'SPINNING' ? 'Girando...' : 'Girar Ruleta';
     solveBtn.disabled = state.phase === 'SPINNING' || state.phase === 'ROUND_WON';
+    nextTurnBtn.disabled = state.phase === 'SPINNING';
     undoBtn.disabled = undoStack.length === 0;
-    undoBtn.textContent = `↩ Deshacer (${undoStack.length})`;
+    undoLabelEl.textContent = `Deshacer (${undoStack.length})`;
 
+    renderGuidedBanner();
     renderSolvedPhrase();
     renderKeyboard();
-    renderTeams();
+    renderLiveMiniScoreboard();
+    if (activeTab === 'teams') renderTeamsStudio();
+    if (activeTab === 'phrases') renderPhrasesStudio();
     updateTvConnectionBadge();
   }
 
   // =========================================================================
-  // Eventos de UI del Presentador
+  // Eventos de Interacción
   // =========================================================================
 
-  openTvBtn.addEventListener('click', () => {
-    const tvUrl = new URL('./?modo=tv', window.location.href).href;
-    const win = window.open(tvUrl, 'la_rueda_tv_2027');
-    if (!win) {
-      showToast('Permite ventanas emergentes o abre ./?modo=tv en otra pestaña.');
-    } else {
-      showToast('Abriendo Modo Tablero TV...');
-    }
+  root.querySelector('.studio-nav').addEventListener('click', (e) => {
+    const tab = e.target.closest('button[data-tab]');
+    if (tab) switchTab(tab.dataset.tab);
   });
 
+  root.querySelector('#btn-goto-teams').addEventListener('click', () => switchTab('teams'));
+  root.querySelector('#btn-goto-fx').addEventListener('click', () => switchTab('fx'));
+
+  openTvBtn.addEventListener('click', () => {
+    showToast('📺 Abriendo Tablero TV sincronizado...');
+  });
+
+  themeBtn.addEventListener('click', handleToggleTheme);
   muteBtn.addEventListener('click', handleToggleMute);
-  resetGameBtn.addEventListener('click', handleResetGame);
+  fxMuteBtn.addEventListener('click', handleToggleMute);
+  volumeInputEl.addEventListener('input', (e) => handleSetVolume(e.target.value));
+
+  helpBtn.addEventListener('click', () => helpModalEl.classList.remove('is-hidden'));
+  closeHelpBtn.addEventListener('click', () => helpModalEl.classList.add('is-hidden'));
+  helpModalEl.addEventListener('click', (e) => {
+    if (e.target === helpModalEl) helpModalEl.classList.add('is-hidden');
+  });
+
+  toggleMaskBtn.addEventListener('click', () => {
+    maskAnswer = !maskAnswer;
+    render();
+  });
+
   spinBtn.addEventListener('click', handleSpinWheel);
+  solveBtn.addEventListener('click', handleSolvePanel);
+  nextPhraseBtn.addEventListener('click', () => loadPhraseByIndex(state.phraseIndex + 1));
   nextTurnBtn.addEventListener('click', () => handleManualTurnChange());
   undoBtn.addEventListener('click', handleUndo);
-  solveBtn.addEventListener('click', handleSolvePanel);
-  nextPhraseBtn.addEventListener('click', handleNextPhrase);
+  resetGameBtn.addEventListener('click', handleResetGame);
 
   const onKeyboardClick = (e) => {
     const btn = e.target.closest('button[data-letter]');
@@ -868,65 +1293,91 @@ export function mountHostView(root) {
   consonantsGridEl.addEventListener('click', onKeyboardClick);
   vowelsGridEl.addEventListener('click', onKeyboardClick);
 
-  teamCountTabsEl.addEventListener('click', (e) => {
-    const tab = e.target.closest('button[data-teams]');
-    if (!tab) return;
-    handleSetTeamCount(Number(tab.dataset.teams));
+  // Clics en reacciones rápidas y Soundboard completo
+  root.addEventListener('click', (e) => {
+    const fxBtn = e.target.closest('[data-fx]');
+    if (fxBtn) {
+      handleTriggerFx(fxBtn.dataset.fx);
+    }
   });
 
-  teamsListEl.addEventListener('click', (e) => {
-    const turnBtn = e.target.closest('button[data-set-turn]');
+  // Clics en marcador en vivo
+  liveTeamsListEl.addEventListener('click', (e) => {
+    const wcBtn = e.target.closest('[data-use-wc]');
+    if (wcBtn) {
+      e.stopPropagation();
+      handleUseWildcard(Number(wcBtn.dataset.useWc));
+      return;
+    }
+    const card = e.target.closest('[data-live-turn]');
+    if (card) {
+      handleManualTurnChange(Number(card.dataset.liveTurn));
+    }
+  });
+
+  // Pestaña Equipos
+  teamCountTabsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-teams]');
+    if (btn) handleSetTeamCount(Number(btn.dataset.teams));
+  });
+
+  teamsStudioGridEl.addEventListener('click', (e) => {
+    const iconBtn = e.target.closest('[data-cycle-icon]');
+    if (iconBtn) {
+      const idx = Number(iconBtn.dataset.cycleIcon);
+      const team = state.teams[idx];
+      if (!team) return;
+      const curPos = TEAM_ICON_OPTIONS.indexOf(team.icon);
+      team.icon = TEAM_ICON_OPTIONS[(curPos + 1) % TEAM_ICON_OPTIONS.length];
+      commitAndBroadcast({ animateReveals: false });
+      return;
+    }
+    const turnBtn = e.target.closest('[data-set-turn]');
     if (turnBtn) {
       handleManualTurnChange(Number(turnBtn.dataset.setTurn));
       return;
     }
-
-    const adjBtn = e.target.closest('button[data-adj]');
+    const adjBtn = e.target.closest('[data-adj]');
     if (adjBtn) {
       const [idxStr, field, deltaStr] = adjBtn.dataset.adj.split(':');
       handleAdjustScore(Number(idxStr), field, Number(deltaStr));
       return;
     }
-
-    const wcBtn = e.target.closest('button[data-use-wildcard]');
+    const wcBtn = e.target.closest('[data-use-wc]');
     if (wcBtn) {
-      handleUseWildcard(Number(wcBtn.dataset.useWildcard));
+      handleUseWildcard(Number(wcBtn.dataset.useWc));
     }
   });
 
-  teamsListEl.addEventListener('change', (e) => {
-    const input = e.target.closest('input[data-team-name-idx]');
-    if (!input) return;
-    const idx = Number(input.dataset.teamNameIdx);
-    const name = input.value.trim() || `Equipo ${idx + 1}`;
+  teamsStudioGridEl.addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-team-name]');
+    if (!inp) return;
+    const idx = Number(inp.dataset.teamName);
     if (state.teams[idx]) {
-      state.teams[idx].name = name;
+      state.teams[idx].name = inp.value.trim() || `Equipo ${idx + 1}`;
       commitAndBroadcast({ animateReveals: false });
     }
   });
 
-  // =========================================================================
-  // Modal Editor de Frases
-  // =========================================================================
+  // Pestaña Frases
+  textInputEl.addEventListener('input', () => {
+    const val = textInputEl.value.trim();
+    if (!val) {
+      phraseLivePreviewEl.textContent = 'Vista previa: escribe una frase para ver cuántas filas ocupa en TV';
+      return;
+    }
+    const layout = buildBoardLayout(val);
+    phraseLivePreviewEl.textContent = `Ocupa ${layout.rows} filas × ${layout.cols} columnas en TV ✓`;
+  });
 
-  function openEditor() {
+  cancelEditBtn.addEventListener('click', () => {
     editingPhraseId = null;
     catInputEl.value = '';
     textInputEl.value = '';
-    savePhraseBtn.textContent = '＋ Agregar';
-    renderEditorList();
-    editorModalEl.classList.remove('is-hidden');
-  }
-
-  function closeEditor() {
-    editorModalEl.classList.add('is-hidden');
-    editingPhraseId = null;
-  }
-
-  openEditorBtn.addEventListener('click', openEditor);
-  closeEditorBtn.addEventListener('click', closeEditor);
-  editorModalEl.addEventListener('click', (e) => {
-    if (e.target === editorModalEl) closeEditor();
+    phraseFormHeadingEl.textContent = 'Agregar Nueva Frase';
+    savePhraseBtn.innerHTML = `${icon('plus', 'ui-icon ui-icon-sm')} <span>Agregar</span>`;
+    cancelEditBtn.style.display = 'none';
+    phraseLivePreviewEl.textContent = 'Vista previa: escribe una frase para ver cuántas filas ocupa en TV';
   });
 
   phraseFormEl.addEventListener('submit', (e) => {
@@ -944,7 +1395,9 @@ export function mountHostView(root) {
         commitAndBroadcast({ animateReveals: false });
       }
       editingPhraseId = null;
-      savePhraseBtn.textContent = '＋ Agregar';
+      phraseFormHeadingEl.textContent = 'Agregar Nueva Frase';
+      savePhraseBtn.innerHTML = `${icon('plus', 'ui-icon ui-icon-sm')} <span>Agregar</span>`;
+      cancelEditBtn.style.display = 'none';
       showToast('Frase actualizada');
     } else {
       const res = addPhrase(phrases, { category, text });
@@ -954,18 +1407,28 @@ export function mountHostView(root) {
 
     catInputEl.value = '';
     textInputEl.value = '';
-    renderEditorList();
+    phraseLivePreviewEl.textContent = 'Vista previa: escribe una frase para ver cuántas filas ocupa en TV';
     render();
+  });
+
+  phraseCategoryFiltersEl.addEventListener('click', (e) => {
+    const pill = e.target.closest('button[data-cat-filter]');
+    if (!pill) return;
+    phraseFilterCategory = pill.dataset.catFilter;
+    renderPhrasesStudio();
+  });
+
+  phraseSearchEl.addEventListener('input', (e) => {
+    phraseSearchQuery = e.target.value;
+    renderPhrasesStudio();
   });
 
   editorPhraseListEl.addEventListener('click', (e) => {
     const loadBtn = e.target.closest('button[data-load-phrase]');
     if (loadBtn) {
-      loadPhraseByIndex(Number(loadBtn.dataset.loadPhrase));
-      closeEditor();
+      loadPhraseByIndex(Number(loadBtn.dataset.loadPhrase), { pushToUndo: true, goLive: true });
       return;
     }
-
     const editBtn = e.target.closest('button[data-edit-phrase]');
     if (editBtn) {
       const item = phrases.find((p) => p.id === editBtn.dataset.editPhrase);
@@ -973,22 +1436,18 @@ export function mountHostView(root) {
       editingPhraseId = item.id;
       catInputEl.value = item.category;
       textInputEl.value = item.text;
-      savePhraseBtn.textContent = '💾 Guardar';
+      phraseFormHeadingEl.textContent = 'Editando Frase';
+      savePhraseBtn.innerHTML = `${icon('check', 'ui-icon ui-icon-sm')} <span>Guardar</span>`;
+      cancelEditBtn.style.display = 'inline-flex';
       textInputEl.focus();
       return;
     }
-
     const delBtn = e.target.closest('button[data-delete-phrase]');
     if (delBtn) {
       const id = delBtn.dataset.deletePhrase;
       phrases = deletePhrase(phrases, id);
-      if (state.phraseIndex >= phrases.length) {
-        state.phraseIndex = 0;
-      }
-      if (state.phraseId === id) {
-        loadPhraseByIndex(0, { pushToUndo: false });
-      }
-      renderEditorList();
+      if (state.phraseIndex >= phrases.length) state.phraseIndex = 0;
+      if (state.phraseId === id) loadPhraseByIndex(0, { pushToUndo: false });
       render();
       showToast('Frase eliminada');
     }
@@ -1017,16 +1476,12 @@ export function mountHostView(root) {
     const file = importFileInput.files?.[0];
     if (!file) return;
     try {
-      const rawText = await file.text();
-      const imported = parseImportedPhrases(rawText);
+      const imported = parseImportedPhrases(await file.text());
       const replace = window.confirm(
-        `Se encontraron ${imported.length} frases válidas.\n\nAceptar = Reemplazar lista actual\nCancelar = Agregar al final de la lista`
+        `Se encontraron ${imported.length} frases válidas.\n\nAceptar = Reemplazar lista actual\nCancelar = Agregar al final`
       );
       phrases = savePhrases(replace ? imported : [...phrases, ...imported]);
-      if (replace) {
-        loadPhraseByIndex(0, { pushToUndo: true });
-      }
-      renderEditorList();
+      if (replace) loadPhraseByIndex(0, { pushToUndo: true });
       render();
       showToast(`Se importaron ${imported.length} frases`);
     } catch (err) {
@@ -1038,14 +1493,45 @@ export function mountHostView(root) {
     if (!window.confirm('¿Restaurar las 15 frases iniciales en español?')) return;
     phrases = resetDefaultPhrases();
     loadPhraseByIndex(0, { pushToUndo: true });
-    renderEditorList();
+    render();
     showToast('15 frases iniciales restauradas');
   });
 
-  // =========================================================================
-  // Escucha de mensajes desde el Tablero TV
-  // =========================================================================
+  // Atajos de teclado rápidos en modo En Vivo
+  const onKeyDown = (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (!helpModalEl.classList.contains('is-hidden')) {
+      if (e.key === 'Escape') helpModalEl.classList.add('is-hidden');
+      return;
+    }
 
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      handleUndo();
+      return;
+    }
+
+    if (activeTab !== 'live') return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      handleSpinWheel();
+      return;
+    }
+
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+      const norm = normalizeSpanishLetter(e.key);
+      if (CONSONANTS.includes(norm)) {
+        handlePickLetter(norm, false);
+      } else if (VOWELS.includes(norm)) {
+        handlePickLetter(norm, true);
+      }
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
+
+  // Sincronización con Tablero TV
   sync.subscribe((msg) => {
     if (msg.type === 'REQUEST_STATE') {
       tvLastSeenAt = Date.now();
@@ -1057,7 +1543,6 @@ export function mountHostView(root) {
     }
   });
 
-  // Inicialización y ping periódico al Tablero TV
   commitAndBroadcast({ animateReveals: false });
   sync.send('HOST_PING', {});
 
@@ -1068,6 +1553,7 @@ export function mountHostView(root) {
 
   return () => {
     clearInterval(pingInterval);
+    window.removeEventListener('keydown', onKeyDown);
     cancelActiveSpinTimer();
     sync.destroy();
   };

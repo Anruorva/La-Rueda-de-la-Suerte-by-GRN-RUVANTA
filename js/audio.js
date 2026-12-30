@@ -1,6 +1,7 @@
 /**
  * Motor de audio sintético con Web Audio API.
- * Sin dependencias externas ni archivos MP3; funciona 100% offline.
+ * Incluye efectos de ruleta, aciertos, errores, quiebra, victoria
+ * y mesa de efectos en vivo (aplausos, redoble de tambores, cuenta regresiva).
  */
 
 export class AudioEngine {
@@ -8,6 +9,7 @@ export class AudioEngine {
     this.ctx = null;
     this.masterGain = null;
     this.muted = false;
+    this.volume = 0.76;
     this.unlocked = false;
   }
 
@@ -17,7 +19,7 @@ export class AudioEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.72;
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
       this.masterGain.connect(this.ctx.destination);
     }
     return this.ctx;
@@ -42,9 +44,18 @@ export class AudioEngine {
 
   setMuted(isMuted) {
     this.muted = Boolean(isMuted);
+    this._syncGain();
+  }
+
+  setVolume(vol) {
+    this.volume = Math.max(0, Math.min(1, Number(vol) || 0.76));
+    this._syncGain();
+  }
+
+  _syncGain() {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
-        this.muted ? 0 : 0.72,
+        this.muted ? 0 : this.volume,
         this.ctx.currentTime,
         0.02
       );
@@ -95,6 +106,38 @@ export class AudioEngine {
     osc.stop(now + duration + 0.02);
   }
 
+  playNoiseBurst({ duration = 0.12, startOffset = 0, gain = 0.14, filterFreq = 1400, q = 1.2 }) {
+    if (!this.canPlay()) return;
+    const ctx = this.ctx;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i += 1) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const now = ctx.currentTime + startOffset;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(filterFreq, now);
+    filter.Q.setValueAtTime(q, now);
+
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0.0001, now);
+    amp.gain.linearRampToValueAtTime(gain, now + 0.008);
+    amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(filter);
+    filter.connect(amp);
+    amp.connect(this.masterGain);
+
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
   playSoftConfirm() {
     this.playTone({ freq: 660, type: 'triangle', duration: 0.09, gain: 0.16 });
     this.playTone({
@@ -106,10 +149,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Clic realista de clavija al pasar por la aguja de la ruleta.
-   * @param {number} speedRatio - 0 (lento) a 1 (rápido)
-   */
   playWheelTick(speedRatio = 0.5) {
     if (!this.canPlay()) return;
     const clamped = Math.max(0, Math.min(1, speedRatio));
@@ -132,9 +171,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Campana brillante de acierto de letra (sube sutilmente en letras repetidas).
-   */
   playLetterHit(stepIndex = 0) {
     const scale = [587.33, 659.25, 783.99, 880, 1046.5, 1174.66];
     const freq = scale[Math.min(stepIndex, scale.length - 1)];
@@ -148,9 +184,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Sonido suave de compra de vocal.
-   */
   playBuyVowel() {
     this.playTone({ freq: 523.25, type: 'sine', duration: 0.12, gain: 0.18 });
     this.playTone({
@@ -162,9 +195,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Chicharra clásica de error.
-   */
   playLetterMiss() {
     this.playTone({
       freq: 185,
@@ -185,9 +215,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Efecto dramático de QUIEBRA.
-   */
   playBankrupt() {
     const notes = [
       { f: 392, e: 340, t: 0, d: 0.22 },
@@ -217,9 +244,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Cadencia descendente para PIERDE TURNO.
-   */
   playLoseTurn() {
     const seq = [440, 392, 329.63, 261.63];
     seq.forEach((freq, idx) => {
@@ -234,9 +258,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Arpegio dorado brillante para COMODÍN.
-   */
   playWildcard() {
     const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
     notes.forEach((freq, i) => {
@@ -257,9 +278,6 @@ export class AudioEngine {
     });
   }
 
-  /**
-   * Fanfarria de victoria al resolver el panel.
-   */
   playSolveVictory() {
     const melody = [
       { f: 523.25, t: 0.0, d: 0.18 },
@@ -270,35 +288,78 @@ export class AudioEngine {
       { f: 1046.5, t: 0.86, d: 0.95 },
     ];
     melody.forEach((m) => {
-      this.playTone({
-        freq: m.f,
-        type: 'triangle',
-        duration: m.d,
-        startOffset: m.t,
-        gain: 0.26,
-      });
-      this.playTone({
-        freq: m.f * 1.5,
-        type: 'sine',
-        duration: m.d * 0.9,
-        startOffset: m.t,
-        gain: 0.1,
-      });
+      this.playTone({ freq: m.f, type: 'triangle', duration: m.d, startOffset: m.t, gain: 0.26 });
+      this.playTone({ freq: m.f * 1.5, type: 'sine', duration: m.d * 0.9, startOffset: m.t, gain: 0.1 });
     });
 
-    // Acorde brillante final
     [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((freq) => {
-      this.playTone({
-        freq,
-        type: 'sine',
-        duration: 1.15,
-        startOffset: 0.88,
-        gain: 0.12,
-      });
+      this.playTone({ freq, type: 'sine', duration: 1.15, startOffset: 0.88, gain: 0.12 });
     });
   }
 
   playTurnChange() {
     this.playTone({ freq: 420, endFreq: 560, type: 'sine', duration: 0.14, gain: 0.13 });
+  }
+
+  /**
+   * Efectos interactivos de la consola del presentador (Soundboard en vivo).
+   */
+  playApplause() {
+    if (!this.canPlay()) return;
+    // Ráfaga orgánica de aplausos sintéticos en capas
+    for (let i = 0; i < 26; i += 1) {
+      const offset = i * 0.075 + Math.random() * 0.03;
+      const env = i < 6 ? i / 6 : i > 18 ? (26 - i) / 8 : 1;
+      this.playNoiseBurst({
+        duration: 0.11 + Math.random() * 0.06,
+        startOffset: offset,
+        gain: 0.08 * Math.max(0.2, env),
+        filterFreq: 1100 + Math.random() * 1400,
+        q: 1.4,
+      });
+    }
+  }
+
+  playDrumroll() {
+    if (!this.canPlay()) return;
+    const hits = 22;
+    for (let i = 0; i < hits; i += 1) {
+      const t = i * 0.085;
+      const swell = 0.05 + (i / hits) * 0.14;
+      this.playNoiseBurst({
+        duration: 0.06,
+        startOffset: t,
+        gain: swell,
+        filterFreq: 320 + i * 18,
+        q: 1.8,
+      });
+      this.playTone({
+        freq: 120 + i * 2.5,
+        endFreq: 95,
+        type: 'triangle',
+        duration: 0.065,
+        startOffset: t,
+        gain: swell * 0.9,
+        attack: 0.003,
+      });
+    }
+    // Remate brillante de platillo + golpe grave
+    this.playNoiseBurst({ duration: 0.55, startOffset: hits * 0.085, gain: 0.18, filterFreq: 3200, q: 0.7 });
+    this.playTone({ freq: 180, endFreq: 55, type: 'sine', duration: 0.42, startOffset: hits * 0.085, gain: 0.25 });
+  }
+
+  playCountdownTick(secondsLeft) {
+    const urgent = secondsLeft <= 3;
+    this.playTone({
+      freq: urgent ? 987.77 : 659.25,
+      type: urgent ? 'triangle' : 'sine',
+      duration: urgent ? 0.14 : 0.09,
+      gain: urgent ? 0.24 : 0.16,
+    });
+  }
+
+  playTimeUp() {
+    this.playTone({ freq: 311.13, endFreq: 196, type: 'sawtooth', duration: 0.55, gain: 0.24 });
+    this.playTone({ freq: 233.08, endFreq: 146.8, type: 'triangle', duration: 0.65, startOffset: 0.08, gain: 0.2 });
   }
 }
