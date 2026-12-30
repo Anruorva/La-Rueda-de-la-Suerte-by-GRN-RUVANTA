@@ -1,35 +1,37 @@
-# La Rueda de la Suerte: Edición Familia 2027
+# La Rueda de la Suerte: Familia Vázquez López · Edición 2027 (Especial Hermanos Vázquez)
 
-Aplicación web interactiva en español diseñada para jugar en familia proyectando el tablero en una TV mientras el presentador dirige la partida desde una consola limpia estilo estudio (sin backend, 100% compatible con rutas relativas en **GitHub Pages** y ejecución offline con **`iniciar-windows.bat`**).
+Aplicación web interactiva en español diseñada para proyectarse en una **TV de 55 pulgadas** mientras el presentador controla todo en vivo desde otra pestaña (100% compatible con rutas relativas en **GitHub Pages** y ejecución offline en Windows con **`iniciar-windows.bat`**).
 
-## Experiencia Studio UX/UI (Dos modos sincronizados)
+## Novedades de la Edición TV Show (55")
 
-Sincronización instantánea entre pestañas con `BroadcastChannel` y respaldo automático en `localStorage` + evento `storage`:
-
-- **Estudio Presentador** (`./` o `./?modo=host`, vista por defecto):
-  - **4 pestañas ordenadas sin saturación**:
-    1. **En Vivo**: barra guía paso a paso (`1 Girar Ruleta → 2 Elegir Letra → 3 Resolver o Seguir`), vista de la frase resuelta con botón para ocultar/mostrar, teclado táctil con conteo de apariciones por letra (consonantes + `Ñ` + compra de vocales `-$250`), marcador compacto y 4 reacciones rápidas para la TV.
-    2. **Efectos**: consola de sonido en vivo (**Redoble de tambores**, **Aplausos**, **Reloj 10 segundos**, **Confeti**, **Fanfarria**, **Campana**, **Chicharra**, **Comodín**) y control de volumen maestro sincronizado.
-    3. **Equipos**: configuración de 2 a 4 equipos con nombre, ícono, color de acento, ajuste manual de puntajes (`Ronda` y `Total`) y gestión de comodines.
-    4. **Frases**: banco de 15 frases iniciales en español con filtros por categoría, buscador, vista previa de filas en TV, edición inline e importación/exportación JSON en `localStorage`.
-  - **Tema Oscuro / Claro** sincronizado automáticamente entre el Presentador y el Tablero TV.
-  - **Guía rápida (`?`) y atajos de teclado**: `Espacio` (Girar), `A-Z / Ñ` (Letra), `Ctrl+Z` (Deshacer).
-
-- **Tablero TV** (`./?modo=tv`):
-  - Vista limpia `100vw × 100vh` sin scroll ni controles de edición, compatible con tema Oscuro y Claro.
-  - Marquesina dorada parpadeante, panel de letras con volteo 3D, ruleta circular en Canvas con física realista y rebote de aguja, marcador inferior con colores por equipo, reloj flotante de 10 segundos, animaciones a pantalla completa (**QUIEBRA**, **PIERDE TURNO**, **COMODÍN**, **APLAUSOS**, **¡PANEL RESUELTO!** + confeti) y audio Web Audio API.
+- **5 Familias Precargadas (y soporte de 2 a 6 familias)**:
+  - **Familia Ortega Vázquez**
+  - **Familia Hernández Vázquez**
+  - **Familia Vázquez Morales**
+  - **Familia Vázquez Álvarez**
+  - **Familia Santos Vázquez**
+- **100% en Puntos (`pts`)**: todos los gajos de la ruleta, compra de vocales (`250 pts`), comodines (`500 pts`) y marcadores usan puntos sin símbolos de dinero.
+- **3 Pantallas Sincronizadas en la TV** controlables con 1 clic desde el Presentador:
+  1. **🎬 Pantalla de Presentación (Intro Show)**: logotipo circular en alta resolución (`800×800`), haces de luz giratorios, marquesina dorada, sello **Edición Familia Vázquez López · Especial Hermanos Vázquez**, presentación de las 5 familias y créditos oficiales + jingle orquestal de apertura.
+  2. **📖 Reglas Oficiales en TV**: 4 tarjetas gigantes legibles a distancia con cómo se juega, compra de vocales (`250 pts`), tiempos (`10 segundos`) y penalizaciones (**QUIEBRA**, **PIERDE TURNO**, **COMODÍN**).
+  3. **🎮 Tablero en Vivo optimizado para 55"**: letras extra grandes de alto contraste, ruleta con números gigantes, marcador inferior diseñado para las 5 familias y reloj circular flotante de 10 segundos.
+- **Sonido Realista tipo Programa de TV (Web Audio API)**: compresor de broadcast y reverberación de escenario para clics físicos de lengüeta sobre clavija, campanas cristalinas, chicharra clásica de TV, silbato + trombón de QUIEBRA, arpa de COMODÍN, fanfarria Big-Band de victoria, aplausos estéreo de público, redoble de tarola y reloj de tensión.
 
 ## Uso local en Windows (doble clic)
 
 1. Descarga o clona este repositorio en tu PC.
 2. Haz doble clic en **`iniciar-windows.bat`**.
-3. Se levantará un servidor local en `http://127.0.0.1:8000` (usando Python si está instalado o PowerShell integrado en Windows como respaldo) y se abrirán automáticamente las dos pestañas sincronizadas (`?modo=host` y `?modo=tv`).
-4. Arrastra la pestaña del **Tablero TV** a tu televisor y pulsa **Activar Audio / Pantalla Completa**.
+3. Se abrirán automáticamente las dos pestañas sincronizadas (`?modo=host` y `?modo=tv`) en `http://127.0.0.1:8000`.
+4. Arrastra la pestaña **Tablero TV** a tu televisor de 55", pulsa **Activar Audio TV y Pantalla Completa** en la pantalla de Intro y dirige todo desde el Estudio Presentador.
 
-## Cómo publicar en GitHub Pages
+## Publicación en GitHub Pages
 
-1. Asegúrate de tener los cambios fusionados en la rama `main`.
-2. En GitHub abre **Settings → Pages**, elige **Deploy from a branch** → rama **`main`** → carpeta **`/ (root)`** → **Save**.
-3. Tu aplicación quedará publicada en:
-   - Presentador: `https://<tu-usuario>.github.io/La-Rueda-de-la-Suerte-by-GRN-RUVANTA/`
-   - Tablero TV: `https://<tu-usuario>.github.io/La-Rueda-de-la-Suerte-by-GRN-RUVANTA/?modo=tv`
+1. Fusiona los cambios en `main`.
+2. En GitHub abre **Settings → Pages** → **Deploy from a branch** → rama **`main`** → carpeta **`/ (root)`** → **Save**.
+3. Abre `https://<tu-usuario>.github.io/La-Rueda-de-la-Suerte-by-GRN-RUVANTA/` (Presentador) y `.../?modo=tv` (Tablero TV).
+
+## Créditos y Derechos
+
+© 2027 Grupo Ruvanta de Negocios Digitales (GRN RUVANTA®). Todos los derechos reservados.
+
+Concepto y producción de **RTS | Rubs TV Shows**, en colaboración estratégica con **RDS | Rubs Digital Studio**.
