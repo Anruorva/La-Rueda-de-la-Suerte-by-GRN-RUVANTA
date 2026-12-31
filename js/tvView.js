@@ -99,10 +99,22 @@ export function mountTvView(root) {
     </div>
 
     <!-- ================================================================
-         PANTALLA 1: PRESENTACIÓN TIPO PROGRAMA DE TV (INTRO SPLASH)
+         PANTALLA 1: PRESENTACIÓN TIPO PROGRAMA DE TV (VIDEO INTRO + LOGO)
          ================================================================ -->
     <section class="tv-screen-layer" id="tv-intro-screen" aria-label="Presentación del programa">
+      <video
+        id="tv-intro-video"
+        class="tv-intro-video"
+        src="./Rueda_Intro.mp4"
+        playsinline
+        muted
+        loop
+        autoplay
+        preload="auto"
+      ></video>
+      <div class="tv-intro-scrim" aria-hidden="true"></div>
       <div class="tv-intro-beams" aria-hidden="true"></div>
+
       <div class="tv-intro-content">
         <div class="tv-intro-logo-stage">
           <div class="tv-intro-logo-halo"></div>
@@ -114,14 +126,26 @@ export function mountTvView(root) {
         <div class="tv-intro-families" id="tv-intro-families"></div>
         <div class="tv-intro-cta-row">
           <button type="button" class="tv-intro-btn" id="btn-intro-audio">
-            ${icon('volumeOn', 'ui-icon ui-icon-lg')}
-            <span id="intro-audio-label">Activar Audio TV y Pantalla Completa</span>
+            ${icon('play', 'ui-icon ui-icon-lg')}
+            <span id="intro-audio-label">Reproducir Intro con Audio / Pantalla Completa</span>
           </button>
         </div>
         <footer class="tv-intro-credits">
           <span><strong>© 2027 Grupo Ruvanta de Negocios Digitales (GRN RUVANTA®).</strong> Todos los derechos reservados.</span>
           <span>Concepto y producción de <strong>RTS | Rubs TV Shows</strong>, en colaboración estratégica con <strong>RDS | Rubs Digital Studio</strong>.</span>
         </footer>
+      </div>
+
+      <div class="tv-intro-video-hud" id="tv-intro-video-hud">
+        <button type="button" class="tv-intro-hud-pill" id="btn-video-unmute" style="display:none;">
+          ${icon('volumeOn', 'ui-icon ui-icon-sm')}
+          <span>Activar Sonido del Video</span>
+        </button>
+        <span style="flex:1;"></span>
+        <button type="button" class="tv-intro-hud-pill is-subtle" id="btn-video-skip">
+          ${icon('skipNext', 'ui-icon ui-icon-sm')}
+          <span>Ir al Tablero</span>
+        </button>
       </div>
     </section>
 
@@ -240,9 +264,12 @@ export function mountTvView(root) {
   window.addEventListener('resize', populateMarquees);
 
   const introScreenEl = root.querySelector('#tv-intro-screen');
+  const introVideoEl = root.querySelector('#tv-intro-video');
   const introFamiliesEl = root.querySelector('#tv-intro-families');
   const introAudioBtn = root.querySelector('#btn-intro-audio');
   const introAudioLabelEl = root.querySelector('#intro-audio-label');
+  const videoUnmuteBtn = root.querySelector('#btn-video-unmute');
+  const videoSkipBtn = root.querySelector('#btn-video-skip');
   const rulesScreenEl = root.querySelector('#tv-rules-screen');
   const rulesAudioBtn = root.querySelector('#btn-rules-audio');
 
@@ -279,6 +306,106 @@ export function mountTvView(root) {
   let fxTimeout = null;
   let suspenseTimeout = null;
   let countdownInterval = null;
+  let isCinemaIntroPlaying = false;
+  let videoHasError = false;
+
+  introVideoEl.addEventListener('error', () => {
+    videoHasError = true;
+    introVideoEl.style.display = 'none';
+  });
+
+  function setAmbientIntroVideo(active) {
+    if (videoHasError) return;
+    if (!active) {
+      isCinemaIntroPlaying = false;
+      introScreenEl.classList.remove('is-playing-video');
+      videoUnmuteBtn.style.display = 'none';
+      introVideoEl.pause();
+      return;
+    }
+    if (!isCinemaIntroPlaying) {
+      introVideoEl.loop = true;
+      introVideoEl.muted = true;
+      introVideoEl.play().catch(() => {});
+    }
+  }
+
+  async function playFullIntroVideo({ autoAdvance = true } = {}) {
+    if (videoHasError) {
+      audio.playShowIntro();
+      return;
+    }
+
+    currentState.tvScreen = 'intro';
+    introScreenEl.scrollTop = 0;
+    introScreenEl.scrollLeft = 0;
+    introScreenEl.classList.add('is-active');
+    rulesScreenEl.classList.remove('is-active');
+    stopCountdown();
+    hideFullscreenFx();
+
+    isCinemaIntroPlaying = true;
+    introScreenEl.classList.add('is-playing-video');
+    videoUnmuteBtn.style.display = 'none';
+
+    introVideoEl.dataset.autoAdvance = autoAdvance ? 'true' : 'false';
+    introVideoEl.loop = false;
+    introVideoEl.currentTime = 0;
+    introVideoEl.volume = typeof currentState.volume === 'number' ? currentState.volume : 0.82;
+    introVideoEl.muted = Boolean(currentState.muted);
+
+    try {
+      await introVideoEl.play();
+    } catch {
+      // Si el navegador bloquea reproducción con sonido antes del clic en TV,
+      // reproduce en silencio sin trabarse y muestra el botón de activar sonido
+      introVideoEl.muted = true;
+      if (!currentState.muted) {
+        videoUnmuteBtn.style.display = 'inline-flex';
+      }
+      introVideoEl.play().catch(() => {
+        isCinemaIntroPlaying = false;
+        introScreenEl.classList.remove('is-playing-video');
+      });
+    }
+  }
+
+  function finishIntroToGame() {
+    videoSkipBtn.blur();
+    videoUnmuteBtn.blur();
+    introScreenEl.scrollTop = 0;
+    introScreenEl.scrollLeft = 0;
+    isCinemaIntroPlaying = false;
+    introScreenEl.classList.remove('is-playing-video');
+    videoUnmuteBtn.style.display = 'none';
+    introVideoEl.pause();
+    currentState.tvScreen = 'game';
+    applyTvScreen('game');
+    sync.send('TV_INTRO_ENDED', { nextScreen: 'game' });
+  }
+
+  introVideoEl.addEventListener('ended', () => {
+    if (!isCinemaIntroPlaying) return;
+    if (introVideoEl.dataset.autoAdvance === 'true') {
+      finishIntroToGame();
+    } else {
+      isCinemaIntroPlaying = false;
+      introScreenEl.classList.remove('is-playing-video');
+      videoUnmuteBtn.style.display = 'none';
+      setAmbientIntroVideo(true);
+    }
+  });
+
+  videoUnmuteBtn.addEventListener('click', async () => {
+    await audio.unlock();
+    introVideoEl.muted = Boolean(currentState.muted);
+    videoUnmuteBtn.style.display = 'none';
+    updateAudioButtonUi();
+  });
+
+  videoSkipBtn.addEventListener('click', () => {
+    finishIntroToGame();
+  });
 
   function applyTheme(theme) {
     const resolved = theme === 'light' ? 'light' : 'dark';
@@ -290,6 +417,7 @@ export function mountTvView(root) {
     const mode = screenName === 'intro' || screenName === 'rules' ? screenName : 'game';
     introScreenEl.classList.toggle('is-active', mode === 'intro');
     rulesScreenEl.classList.toggle('is-active', mode === 'rules');
+    setAmbientIntroVideo(mode === 'intro');
     if (mode !== 'game') {
       stopCountdown();
       hideFullscreenFx();
@@ -598,37 +726,31 @@ export function mountTvView(root) {
       audioIconEl.innerHTML = icon('volumeOff');
       audioLabelEl.textContent = 'Silenciado';
       audioFsBtn.classList.add('is-ready');
-      introAudioLabelEl.textContent = 'Audio Silenciado desde Presentador';
+      introAudioLabelEl.textContent = 'Audio Silenciado · Reproducir Video Intro';
       return;
     }
     if (audio.unlocked) {
       audioIconEl.innerHTML = document.fullscreenElement ? icon('volumeOn') : icon('fullscreen');
       audioLabelEl.textContent = document.fullscreenElement ? 'Audio TV OK' : 'Pantalla Completa';
       audioFsBtn.classList.add('is-ready');
-      introAudioLabelEl.textContent = document.fullscreenElement
-        ? '🔊 Audio TV Activo · Esperando al Presentador'
-        : '🔊 Audio TV Activo · Toca para Pantalla Completa';
+      introAudioLabelEl.textContent = '▶ Reproducir Video Intro en Pantalla Completa';
     } else {
       audioIconEl.innerHTML = icon('volumeOn');
       audioLabelEl.textContent = 'Audio / Pantalla Completa';
       audioFsBtn.classList.remove('is-ready');
-      introAudioLabelEl.textContent = 'Activar Audio TV y Pantalla Completa';
+      introAudioLabelEl.textContent = 'Reproducir Intro con Audio / Pantalla Completa';
     }
   }
 
-  async function handleUnlockAndFullscreen({ playIntroTheme = false } = {}) {
-    const wasUnlocked = audio.unlocked;
+  async function handleUnlockAndFullscreen({ launchIntroVideo = false } = {}) {
     await audio.unlock();
-    if (playIntroTheme && !wasUnlocked && audio.unlocked) {
-      audio.playShowIntro();
-    }
     if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
       try {
         await document.documentElement.requestFullscreen();
       } catch {
         // Ignorar si fullscreen no está permitido
       }
-    } else if (document.fullscreenElement && document.exitFullscreen && !playIntroTheme) {
+    } else if (document.fullscreenElement && document.exitFullscreen && !launchIntroVideo) {
       try {
         await document.exitFullscreen();
       } catch {
@@ -636,11 +758,14 @@ export function mountTvView(root) {
       }
     }
     updateAudioButtonUi();
+    if (launchIntroVideo) {
+      await playFullIntroVideo({ autoAdvance: true });
+    }
   }
 
-  audioFsBtn.addEventListener('click', () => handleUnlockAndFullscreen({ playIntroTheme: false }));
-  introAudioBtn.addEventListener('click', () => handleUnlockAndFullscreen({ playIntroTheme: true }));
-  rulesAudioBtn.addEventListener('click', () => handleUnlockAndFullscreen({ playIntroTheme: false }));
+  audioFsBtn.addEventListener('click', () => handleUnlockAndFullscreen({ launchIntroVideo: false }));
+  introAudioBtn.addEventListener('click', () => handleUnlockAndFullscreen({ launchIntroVideo: true }));
+  rulesAudioBtn.addEventListener('click', () => handleUnlockAndFullscreen({ launchIntroVideo: false }));
 
   document.addEventListener('fullscreenchange', updateAudioButtonUi);
 
@@ -657,10 +782,17 @@ export function mountTvView(root) {
       case 'TV_SCREEN': {
         const nextScreen = msg.payload?.screen || 'game';
         currentState.tvScreen = nextScreen;
-        applyTvScreen(nextScreen);
-        if (msg.payload?.playIntro) {
-          audio.playShowIntro();
+        if (nextScreen === 'intro' && msg.payload?.playVideo) {
+          playFullIntroVideo({ autoAdvance: msg.payload?.autoAdvance !== false });
+        } else {
+          isCinemaIntroPlaying = false;
+          introScreenEl.classList.remove('is-playing-video');
+          applyTvScreen(nextScreen);
         }
+        break;
+      }
+      case 'PLAY_INTRO_VIDEO': {
+        playFullIntroVideo({ autoAdvance: msg.payload?.autoAdvance !== false });
         break;
       }
       case 'THEME_CHANGE': {
@@ -689,8 +821,12 @@ export function mountTvView(root) {
         break;
       }
       case 'AUDIO_MUTE': {
-        audio.setMuted(Boolean(msg.payload?.muted));
-        currentState.muted = Boolean(msg.payload?.muted);
+        const muted = Boolean(msg.payload?.muted);
+        audio.setMuted(muted);
+        currentState.muted = muted;
+        if (isCinemaIntroPlaying) {
+          introVideoEl.muted = muted;
+        }
         updateAudioButtonUi();
         break;
       }
@@ -698,6 +834,7 @@ export function mountTvView(root) {
         if (typeof msg.payload?.volume === 'number') {
           audio.setVolume(msg.payload.volume);
           currentState.volume = msg.payload.volume;
+          introVideoEl.volume = Math.max(0, Math.min(1, msg.payload.volume));
         }
         break;
       }
@@ -752,7 +889,7 @@ export function mountTvView(root) {
         } else if (kind === 'TURN_CHANGE') {
           audio.playTurnChange();
         } else if (kind === 'SHOW_INTRO') {
-          audio.playShowIntro();
+          playFullIntroVideo({ autoAdvance: true });
         } else if (kind === 'APPLAUSE') {
           audio.playApplause();
           showFullscreenFx('applause', '¡APLAUSOS!', '¡Gran jugada en familia!', '👏', 2200);

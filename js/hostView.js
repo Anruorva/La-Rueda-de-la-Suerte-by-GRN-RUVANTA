@@ -56,7 +56,7 @@ const PRESET_CATEGORIES = [
 ];
 
 const SOUNDBOARD_PADS = [
-  { id: 'SHOW_INTRO', emoji: '🎬', title: 'Entrada del Programa', desc: 'Fanfarria orquestal de apertura tipo show de televisión', color: '#1982FF', glow: 'rgba(25, 130, 255, 0.28)' },
+  { id: 'SHOW_INTRO', emoji: '🎬', title: 'Video Intro del Show', desc: 'Reproduce Rueda_Intro.mp4 a pantalla completa y pasa al tablero al terminar', color: '#1982FF', glow: 'rgba(25, 130, 255, 0.28)' },
   { id: 'DRUMROLL', emoji: '🥁', title: 'Redoble de Tarola', desc: 'Redoble realista con platillo y destello de suspenso en TV', color: '#F5B935', glow: 'rgba(245, 185, 53, 0.28)' },
   { id: 'APPLAUSE', emoji: '👏', title: 'Aplausos de Estudio', desc: 'Ovación estéreo de público con tarjeta de aplausos en TV', color: '#12C2B8', glow: 'rgba(18, 194, 184, 0.26)' },
   { id: 'COUNTDOWN_START', emoji: '⏱️', title: `Reloj ${TURN_SECONDS} Segundos`, desc: 'Cuenta regresiva TV con reloj de tensión y bocina al final', color: '#1DE9FF', glow: 'rgba(29, 233, 255, 0.26)' },
@@ -210,8 +210,8 @@ export function mountHostView(root) {
               <span>Resolver o Seguir</span>
             </div>
           </div>
-          <button type="button" class="btn btn-sm btn-gold-soft" data-fx="SHOW_INTRO">
-            🎺 Jingle Intro TV
+          <button type="button" class="btn btn-sm btn-gold-soft" id="btn-play-intro-video">
+            🎬 Reproducir Video Intro
           </button>
         </section>
 
@@ -1325,7 +1325,15 @@ export function mountHostView(root) {
     const btn = e.target.closest('button[data-tv-screen]');
     if (!btn) return;
     const target = btn.dataset.tvScreen;
-    handleSetTvScreen(target, { playIntro: target === 'intro' });
+    handleSetTvScreen(target, { playIntro: false });
+  });
+
+  root.querySelector('#btn-play-intro-video').addEventListener('click', () => {
+    state.tvScreen = 'intro';
+    sync.saveStateSnapshot(state);
+    sync.send('PLAY_INTRO_VIDEO', { autoAdvance: true });
+    render();
+    showToast('🎬 Reproduciendo Rueda_Intro.mp4 en TV...');
   });
 
   root.querySelector('#btn-goto-teams').addEventListener('click', () => switchTab('teams'));
@@ -1611,6 +1619,11 @@ export function mountHostView(root) {
     } else if (msg.type === 'TV_PONG') {
       tvLastSeenAt = Date.now();
       updateTvConnectionBadge();
+    } else if (msg.type === 'TV_INTRO_ENDED') {
+      state.tvScreen = msg.payload?.nextScreen || 'game';
+      sync.saveStateSnapshot(state);
+      render();
+      showToast('🎬 Video Intro finalizado · ¡Tablero listo en TV!');
     }
   });
 

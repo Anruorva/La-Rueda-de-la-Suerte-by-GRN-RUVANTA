@@ -23,6 +23,10 @@ $mimeTypes = @{
     '.svg'  = 'image/svg+xml'
     '.ico'  = 'image/x-icon'
     '.webp' = 'image/webp'
+    '.mp4'  = 'video/mp4'
+    '.webm' = 'video/webm'
+    '.mp3'  = 'audio/mpeg'
+    '.wav'  = 'audio/wav'
 }
 
 Write-Host "Servidor local activo en $prefix (PowerShell)" -ForegroundColor Cyan
@@ -51,12 +55,32 @@ try {
         $ext = [System.IO.Path]::GetExtension($fullPath).ToLowerInvariant()
         $contentType = if ($mimeTypes.ContainsKey($ext)) { $mimeTypes[$ext] } else { 'application/octet-stream' }
         $bytes = [System.IO.File]::ReadAllBytes($fullPath)
+        $totalLen = $bytes.Length
 
-        $context.Response.StatusCode = 200
         $context.Response.ContentType = $contentType
-        $context.Response.ContentLength64 = $bytes.Length
+        $context.Response.Headers.Add('Accept-Ranges', 'bytes')
         $context.Response.Headers.Add('Cache-Control', 'no-cache')
-        $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+
+        $rangeHeader = $context.Request.Headers['Range']
+        if ($rangeHeader -and $rangeHeader -match '^bytes=(\d*)-(\d*)$') {
+            $start = if ($Matches[1]) { [int]$Matches[1] } else { 0 }
+            $end = if ($Matches[2]) { [int]$Matches[2] } else { $totalLen - 1 }
+            if ($end -ge $totalLen) { $end = $totalLen - 1 }
+            if ($start -gt $end -or $start -lt 0) {
+                $context.Response.StatusCode = 416
+                $context.Response.Close()
+                continue
+            }
+            $chunkLen = $end - $start + 1
+            $context.Response.StatusCode = 206
+            $context.Response.Headers.Add('Content-Range', "bytes $start-$end/$totalLen")
+            $context.Response.ContentLength64 = $chunkLen
+            $context.Response.OutputStream.Write($bytes, $start, $chunkLen)
+        } else {
+            $context.Response.StatusCode = 200
+            $context.Response.ContentLength64 = $totalLen
+            $context.Response.OutputStream.Write($bytes, 0, $totalLen)
+        }
         $context.Response.Close()
     }
 } finally {

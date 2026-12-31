@@ -12,7 +12,7 @@ Aplicación web interactiva en español diseñada para proyectarse en una **TV d
   - **Familia Santos Vázquez**
 - **100% en Puntos (`pts`)**: todos los gajos de la ruleta, compra de vocales (`250 pts`), comodines (`500 pts`) y marcadores usan puntos sin símbolos de dinero.
 - **3 Pantallas Sincronizadas en la TV** controlables con 1 clic desde el Presentador:
-  1. **🎬 Pantalla de Presentación (Intro Show)**: logotipo circular en alta resolución (`800×800`), haces de luz giratorios, marquesina dorada, sello **Edición Familia Vázquez López · Especial Hermanos Vázquez**, presentación de las 5 familias y créditos oficiales + jingle orquestal de apertura.
+  1. **🎬 Video Intro del Show (`Rueda_Intro.mp4`)**: video oficial en 1080p a pantalla completa con audio original, transición automática al tablero al terminar, modo fondo animado con el logotipo circular, las 5 familias y créditos oficiales, más botón **🎬 Reproducir Video Intro** en el Presentador.
   2. **📖 Reglas Oficiales en TV**: 4 tarjetas gigantes legibles a distancia con cómo se juega, compra de vocales (`250 pts`), tiempos (`10 segundos`) y penalizaciones (**QUIEBRA**, **PIERDE TURNO**, **COMODÍN**).
   3. **🎮 Tablero en Vivo optimizado para 55"**: letras extra grandes de alto contraste, ruleta con números gigantes, marcador inferior diseñado para las 5 familias y reloj circular flotante de 10 segundos.
 - **Sonido Realista tipo Programa de TV (Web Audio API)**: compresor de broadcast y reverberación de escenario para clics físicos de lengüeta sobre clavija, campanas cristalinas, chicharra clásica de TV, silbato + trombón de QUIEBRA, arpa de COMODÍN, fanfarria Big-Band de victoria, aplausos estéreo de público, redoble de tarola y reloj de tensión.
